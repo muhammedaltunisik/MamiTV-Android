@@ -63,3 +63,18 @@ AGENTS.md
 /PR.md
 docs/
 status-page/
+
+# Local IPTV data and credentials
+/.mamitv-private/
+/Kanallar.html
+/Kanallar.txt
+**/live_channels.txt
+**/channels.json
+**/providers.json
+*.m3u
+*.m3u8
+.env
+.env.*
+*.jks
+*.keystore
+keystore.properties

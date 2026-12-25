@@ -34,70 +34,72 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val NEXT_EPISODE_HARD_TIMEOUT_MS = 120_000L
 private const val CLOUD_LIBRARY_AUTO_NEXT_TIMEOUT_MS = 65_000L
 
-/**
- * Schedules incremental badge matching for source streams in the background.
- * Only processes addon groups not yet badged, emits UI update every 5 streams.
- */
+// Coalesce bursts of provider results. Matching runs on Default in StreamBadgePresentation.
+// Only merge badges: playback URLs and debrid state may change during matching.
 internal fun PlayerRuntimeController.scheduleSourceBadgeApplication() {
-    val state = _uiState.value
-    val newAddons = state.sourceAvailableAddons.filter { it !in sourceBadgedAddonNames }
-    if (newAddons.isEmpty()) return
-
-    sourceBadgeJob = scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-        val allNewStreams = newAddons.flatMap { addonName ->
-            _uiState.value.sourceAllStreams.filter { it.addonGroupName == addonName }
-        }
-        if (allNewStreams.isEmpty() || !streamBadgePresentation.hasActiveFilters()) {
-            sourceBadgedAddonNames = sourceBadgedAddonNames + newAddons.toSet()
-            return@launch
-        }
-        val chunks = allNewStreams.chunked(5)
-        for (chunk in chunks) {
-            val chunkGroup = com.nuvio.tv.domain.model.AddonStreams(addonName = "", addonLogo = null, streams = chunk)
-            val badgedChunk = streamBadgePresentation.apply(listOf(chunkGroup))
-                .firstOrNull()?.streams ?: chunk
-            val badgedByKey = badgedChunk.associateBy { it.sourceBadgeMergeKey() }
+    sourceBadgeJob?.cancel()
+    sourceBadgeJob = scope.launch {
+        delay(100)
+        val state = _uiState.value
+        val pending = state.sourceAvailableAddons.toSet() - sourceBadgedAddonNames
+        if (pending.isEmpty()) return@launch
+        val streams = state.sourceAllStreams.filter { it.addonGroupName in pending }
+        if (streams.isEmpty()) return@launch
+        val badges = matchStreamBadges(streams)
+        if (badges.isNotEmpty()) {
             _uiState.update { current ->
-                val updatedAll = current.sourceAllStreams.map { s ->
-                    badgedByKey[s.sourceBadgeMergeKey()] ?: s
-                }
-                val selectedAddon = current.sourceSelectedAddonFilter
-                val fullFiltered = updatedAll.filterByAddon(selectedAddon)
-                sourceFilterFullList = fullFiltered
-                val pageEnd = current.sourceFilteredStreams.size.coerceAtMost(fullFiltered.size)
-                    .coerceAtLeast(SOURCE_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
+                val updated = current.sourceAllStreams.mergeMatchedBadges(badges)
+                if (updated === current.sourceAllStreams) return@update current
+                val filtered = updated.filterByAddon(current.sourceSelectedAddonFilter)
+                val end = current.sourceFilteredStreams.size.coerceAtMost(filtered.size)
                 current.copy(
-                    sourceAllStreams = updatedAll,
-                    sourceFilteredStreams = if (pageEnd >= fullFiltered.size) fullFiltered
-                        else fullFiltered.subList(0, pageEnd)
+                    sourceAllStreams = updated,
+                    sourceFilteredStreams = if (end == filtered.size) filtered else filtered.subList(0, end)
                 )
             }
-            val coveredAddons = chunk.map { it.addonGroupName }.toSet()
-            sourceBadgedAddonNames = sourceBadgedAddonNames + coveredAddons
+        }
+        sourceBadgedAddonNames = sourceBadgedAddonNames + pending
+    }
+}
+
+internal fun PlayerRuntimeController.scheduleEpisodeBadgeApplication() {
+    episodeBadgeJob?.cancel()
+    episodeBadgeJob = scope.launch {
+        delay(100)
+        val streams = _uiState.value.episodeAllStreams
+        if (streams.isEmpty()) return@launch
+        val badges = matchStreamBadges(streams)
+        if (badges.isEmpty()) return@launch
+        _uiState.update { current ->
+            val updated = current.episodeAllStreams.mergeMatchedBadges(badges)
+            if (updated === current.episodeAllStreams) return@update current
+            current.copy(
+                episodeAllStreams = updated,
+                episodeFilteredStreams = updated.filterByAddon(current.episodeSelectedAddonFilter)
+            )
         }
     }
 }
 
-/**
- * Schedules badge matching for episode streams in the background.
- */
-internal fun PlayerRuntimeController.scheduleEpisodeBadgeApplication() {
-    episodeBadgeJob?.cancel()
-    episodeBadgeJob = scope.launch(kotlinx.coroutines.Dispatchers.Default) {
-        val streams = _uiState.value.episodeAllStreams
-        if (streams.isEmpty()) return@launch
-        val group = com.nuvio.tv.domain.model.AddonStreams(addonName = "", addonLogo = null, streams = streams)
-        val badged = streamBadgePresentation.apply(listOf(group))
-        val badgedStreams = badged.flatMap { it.streams }
-        if (badgedStreams == streams) return@launch
-        _uiState.update { current ->
-            val selectedAddon = current.episodeSelectedAddonFilter
-            current.copy(
-                episodeAllStreams = badgedStreams,
-                episodeFilteredStreams = badgedStreams.filterByAddon(selectedAddon)
-            )
+private suspend fun PlayerRuntimeController.matchStreamBadges(streams: List<Stream>): Map<String, Stream> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val group = AddonStreams(addonName = "", addonLogo = null, streams = streams)
+        val result = streamBadgePresentation.apply(listOf(group)).firstOrNull()?.streams
+        if (result == null || result === streams) return@withContext emptyMap<String, Stream>()
+        result.filterIndexed { index, stream -> stream.badges != streams[index].badges }
+            .associateBy { it.sourceBadgeMergeKey() }
+    }
+
+private fun List<Stream>.mergeMatchedBadges(matches: Map<String, Stream>): List<Stream> {
+    var changed = false
+    val updated = map { stream ->
+        val match = matches[stream.sourceBadgeMergeKey()]
+        if (match == null || stream.badges == match.badges) stream else {
+            changed = true
+            stream.copy(badges = match.badges)
         }
     }
+    return if (changed) updated else this
 }
 
 private fun Stream.sourceBadgeMergeKey(): String {
@@ -204,9 +206,10 @@ internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
 
     val targetChanged = requestKey != sourceStreamsCacheRequestKey
     val isResume = !forceRefresh && !targetChanged && requestKey == sourceStreamsCacheRequestKey && hasCachedPayload && !sourceStreamsFetchCompleted
+    sourceBadgeJob?.cancel()
     sourceStreamsScope?.cancel()
     sourceStreamsJob = null
-    val newScope = kotlinx.coroutines.CoroutineScope(scope.coroutineContext + kotlinx.coroutines.SupervisorJob())
+    val newScope = kotlinx.coroutines.CoroutineScope(scope.coroutineContext + kotlinx.coroutines.SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
     sourceStreamsScope = newScope
     sourceChipErrorDismissJob?.cancel()
     sourceStreamsJob = newScope.launch {
@@ -283,7 +286,6 @@ internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
                         }
                         val selectedAddon = it.sourceSelectedAddonFilter?.takeIf { name -> name in mergedAvailableAddons }
                         val filteredStreams = badgePreserved.filterByAddon(selectedAddon)
-                        sourceFilterFullList = filteredStreams
                         val paginatedStreams = if (filteredStreams.size > SOURCE_FILTER_PAGE_SIZE) {
                             filteredStreams.subList(0, SOURCE_FILTER_PAGE_SIZE)
                         } else {
@@ -389,7 +391,6 @@ private fun PlayerRuntimeController.replacePreparedSourceStream(
         } else {
             val selectedAddon = state.sourceSelectedAddonFilter
             val fullFiltered = updatedStreams.filterByAddon(selectedAddon)
-            sourceFilterFullList = fullFiltered
             val pageEnd = state.sourceFilteredStreams.size.coerceAtMost(fullFiltered.size)
                 .coerceAtLeast(SOURCE_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
             state.copy(
@@ -419,7 +420,6 @@ internal fun PlayerRuntimeController.dismissSourcesPanel() {
 internal fun PlayerRuntimeController.filterSourceStreamsByAddon(addonName: String?) {
     val allStreams = _uiState.value.sourceAllStreams
     val fullFiltered = allStreams.filterByAddon(addonName)
-    sourceFilterFullList = fullFiltered
     val paginatedStreams = if (fullFiltered.size > SOURCE_FILTER_PAGE_SIZE) {
         fullFiltered.subList(0, SOURCE_FILTER_PAGE_SIZE)
     } else {
@@ -434,12 +434,13 @@ internal fun PlayerRuntimeController.filterSourceStreamsByAddon(addonName: Strin
 }
 
 internal fun PlayerRuntimeController.expandSourceFilteredStreamsIfNeeded() {
-    val current = _uiState.value.sourceFilteredStreams
-    val full = sourceFilterFullList
-    if (current.size >= full.size) return
-    val nextEnd = (current.size + SOURCE_FILTER_PAGE_SIZE).coerceAtMost(full.size)
-    _uiState.update {
-        it.copy(sourceFilteredStreams = full.subList(0, nextEnd))
+    _uiState.update { state ->
+        val size = state.sourceFilteredStreams.size
+        if (size >= state.sourceAllStreams.size) return@update state
+        val full = state.sourceAllStreams.filterByAddon(state.sourceSelectedAddonFilter)
+        if (size >= full.size) return@update state
+        val end = (size + SOURCE_FILTER_PAGE_SIZE).coerceAtMost(full.size)
+        state.copy(sourceFilteredStreams = full.subList(0, end))
     }
 }
 
@@ -1318,6 +1319,7 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
     }
 
     val requestKey = buildEpisodeRequestKey(type = type, video = video)
+    episodeBadgeJob?.cancel()
     episodeStreamsScope?.cancel()
     episodeStreamsScope = null
     episodeStreamsJob = null
@@ -1326,7 +1328,7 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
         debridResolveJob = null
     }
     _uiState.update { it.finishEpisodeAutoPlaySearch() }
-    val newScope = kotlinx.coroutines.CoroutineScope(scope.coroutineContext + kotlinx.coroutines.SupervisorJob())
+    val newScope = kotlinx.coroutines.CoroutineScope(scope.coroutineContext + kotlinx.coroutines.SupervisorJob(scope.coroutineContext[kotlinx.coroutines.Job]))
     episodeStreamsScope = newScope
     episodeStreamsJob = newScope.launch {
         val playerSettings = when {

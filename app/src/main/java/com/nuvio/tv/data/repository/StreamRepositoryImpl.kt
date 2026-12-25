@@ -73,7 +73,13 @@ class StreamRepositoryImpl @Inject constructor(
     private val builtInUsenetService: BuiltInUsenetService,
     private val serverStreams: ServerStreams
 ) : StreamRepository {
-    private val streamSearchSessions = StreamSearchSessionCache()
+    private val streamSearchSessions = StreamSearchSessionCache(
+        maxEntries = when {
+            com.nuvio.tv.core.plugin.TvBudget.low -> 4
+            com.nuvio.tv.core.plugin.TvBudget.compact -> 6
+            else -> 12
+        }
+    )
     private val localPluginSearchPaused = MutableStateFlow(false)
 
     override fun setLocalPluginSearchPaused(paused: Boolean) {
@@ -137,6 +143,7 @@ class StreamRepositoryImpl @Inject constructor(
                 forceRefresh = forceRefresh
             ) {
                 fetchStreamsFromAllSources(
+                    scanRemaining = forceRefresh && !preferredPluginOnly && !continuePluginOnly,
                     type = type,
                     videoId = videoId,
                     season = season,
@@ -249,6 +256,7 @@ class StreamRepositoryImpl @Inject constructor(
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun fetchStreamsFromAllSources(
+        scanRemaining: Boolean,
         type: String,
         videoId: String,
         season: Int?,
@@ -273,7 +281,7 @@ class StreamRepositoryImpl @Inject constructor(
             } else {
                 addons.filter { addon ->
                     addon.supportsStreamResource(type, videoId)
-                }
+                }.distinctBy { it.baseUrl }
             }
 
             val usenetAddonName = usenetSources.customAddonName.ifBlank { BuiltInUsenetService.GROUP_NAME }
@@ -289,7 +297,7 @@ class StreamRepositoryImpl @Inject constructor(
 
             coroutineScope {
                 // Channel to receive results as they complete
-                val resultChannel = Channel<StreamSourceUpdate>(Channel.UNLIMITED)
+                val resultChannel = Channel<StreamSourceUpdate>(capacity = 4)
                 
                 // Track number of pending jobs
                 val totalJobs = streamAddons.size + 2 + serverSources.size
@@ -318,59 +326,72 @@ class StreamRepositoryImpl @Inject constructor(
                     }
                 }
 
-                // Launch addon jobs
-                streamAddons.forEach { addon ->
+                // Keep the pending work as data instead of a suspended coroutine per add-on.
+                val pendingAddons = java.util.concurrent.ConcurrentLinkedQueue(streamAddons)
+                repeat(minOf(streamAddons.size, com.nuvio.tv.core.plugin.TvBudget.providerLimit)) {
                     launch {
-                        try {
-                            val streamsResult = getStreamsFromAddon(addon, type, videoId)
-                            when (streamsResult) {
-                                is NetworkResult.Success -> {
-                                    if (streamsResult.data.isNotEmpty()) {
-                                        val namedStreams = streamsResult.data.map {
-                                            it.copy(addonName = addon.displayName, addonLogo = addon.logo)
-                                        }
-                                        resultChannel.send(
-                                            StreamSourceUpdate.Addon(AddonStreams(
-                                                addonName = addon.displayName,
-                                                addonLogo = addon.logo,
-                                                streams = namedStreams
-                                            ))
-                                        )
-                                    } else {
-                                        // Stream endpoint returned empty - try inline
-                                        // streams from meta response as fallback.
-                                        val inlineStreams = fetchInlineStreamsFromMeta(
-                                            addon, type, videoId
-                                        )
-                                        if (inlineStreams.isNotEmpty()) {
+                        while (true) {
+                            val addon = pendingAddons.poll() ?: break
+                            try {
+                                val slots = com.nuvio.tv.core.plugin.providerSlots
+                                slots.acquire()
+                                val streamsResult = try {
+                                    getStreamsFromAddon(addon, type, videoId)
+                                } finally {
+                                    slots.release()
+                                }
+                                when (streamsResult) {
+                                    is NetworkResult.Success -> {
+                                        if (streamsResult.data.isNotEmpty()) {
+                                            val namedStreams = streamsResult.data.map {
+                                                it.copy(addonName = addon.displayName, addonLogo = addon.logo)
+                                            }
                                             resultChannel.send(
                                                 StreamSourceUpdate.Addon(AddonStreams(
                                                     addonName = addon.displayName,
                                                     addonLogo = addon.logo,
-                                                    streams = inlineStreams
+                                                    streams = namedStreams
                                                 ))
                                             )
                                         } else {
-                                            attemptedFailures += buildMissingStreamFailure(addon)
+                                            // Stream endpoint returned empty - try inline
+                                            // streams from meta response as fallback.
+                                            slots.acquire()
+                                            val inlineStreams = try {
+                                                fetchInlineStreamsFromMeta(addon, type, videoId)
+                                            } finally {
+                                                slots.release()
+                                            }
+                                            if (inlineStreams.isNotEmpty()) {
+                                                resultChannel.send(
+                                                    StreamSourceUpdate.Addon(AddonStreams(
+                                                        addonName = addon.displayName,
+                                                        addonLogo = addon.logo,
+                                                        streams = inlineStreams
+                                                    ))
+                                                )
+                                            } else {
+                                                attemptedFailures += buildMissingStreamFailure(addon)
+                                            }
                                         }
                                     }
+                                    is NetworkResult.Error -> {
+                                        attemptedFailures += buildAddonFailure(addon, streamsResult)
+                                    }
+                                    NetworkResult.Loading -> Unit
                                 }
-                                is NetworkResult.Error -> {
-                                    attemptedFailures += buildAddonFailure(addon, streamsResult)
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                Log.e(TAG, "Addon ${addon.name} failed: ${e.message}")
+                                attemptedFailures += StreamAttemptFailure(
+                                    addonName = addon.displayName,
+                                    kind = StreamFailureKind.REQUEST_FAILED,
+                                    detail = e.message ?: context.getString(com.nuvio.tv.R.string.stream_error_detail_addon_request_failed)
+                                )
+                            } finally {
+                                if (completedJobs.incrementAndGet() >= totalJobs) {
+                                    resultChannel.close()
                                 }
-                                NetworkResult.Loading -> Unit
-                            }
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            Log.e(TAG, "Addon ${addon.name} failed: ${e.message}")
-                            attemptedFailures += StreamAttemptFailure(
-                                addonName = addon.displayName,
-                                kind = StreamFailureKind.REQUEST_FAILED,
-                                detail = e.message ?: context.getString(com.nuvio.tv.R.string.stream_error_detail_addon_request_failed)
-                            )
-                        } finally {
-                            if (completedJobs.incrementAndGet() >= totalJobs) {
-                                resultChannel.close()
                             }
                         }
                     }
@@ -419,6 +440,7 @@ class StreamRepositoryImpl @Inject constructor(
                         )
                         val runPlugins: suspend () -> Unit = {
                             streamLocalPlugins(
+                                scanRemaining = scanRemaining,
                                 pluginId = pluginRequest.id,
                                 mediaType = pluginRequest.mediaType,
                                 pluginSource = pluginRequest.source,
@@ -622,6 +644,7 @@ class StreamRepositoryImpl @Inject constructor(
     }
 
     private suspend fun streamLocalPlugins(
+        scanRemaining: Boolean,
         pluginId: String,
         mediaType: String,
         pluginSource: String,
@@ -649,6 +672,7 @@ class StreamRepositoryImpl @Inject constructor(
 
             // Collect streaming results from each scraper
             pluginManager.executeScrapersStreaming(
+                scanRemaining = scanRemaining,
                 tmdbId = pluginId,
                 mediaType = mediaType,
                 season = season,

@@ -459,9 +459,23 @@ fun AdvancedSettingsContent(
                 modifier = Modifier.fillMaxWidth(),
                 title = stringResource(R.string.advanced_section_performance)
             ) {
+                val budget = com.nuvio.tv.core.plugin.TvBudget
+                val profile = when {
+                    budget.low -> "Düşük RAM"
+                    budget.compact -> "Kompakt"
+                    else -> "Standart"
+                }
+                val limit = budget.providerLimit
+                val liveMb = budget.liveBufferMb
+                androidx.tv.material3.Text(
+                    text = "$profile  ·  Aynı anda $limit sağlayıcı  ·  Canlı TV tampon hedefi $liveMb MB\n" +
+                        "Aynı anda ${budget.bitmapWorkers} görsel çözülebilir. Video çözünürlüğü sınırlanmaz.",
+                    color = NuvioTheme.colors.TextSecondary,
+                    modifier = Modifier.padding(12.dp)
+                )
                 SettingsToggleRow(
                     title = stringResource(R.string.advanced_fast_horizontal_navigation),
-                    subtitle = stringResource(R.string.advanced_fast_horizontal_navigation_subtitle),
+                    subtitle = "Yön tuşuna basılı tutunca yatay geçiş aralığını 80 ms’den 48 ms’ye indirir. Takılma olursa kapat.",
                     checked = uiState.fastHorizontalNavigationEnabled,
                     onToggle = {
                         viewModel.onEvent(
@@ -497,7 +511,7 @@ fun AdvancedSettingsContent(
                 )
                 SettingsToggleRow(
                     title = stringResource(R.string.advanced_hardware_bitmaps),
-                    subtitle = stringResource(R.string.advanced_hardware_bitmaps_subtitle),
+                    subtitle = "Uygun posterleri grafik belleğinde tutar. Zayıf grafik işlemcilerinde takılma olursa kapat.",
                     checked = uiState.hardwareBitmapsEnabled,
                     onToggle = {
                         viewModel.onEvent(

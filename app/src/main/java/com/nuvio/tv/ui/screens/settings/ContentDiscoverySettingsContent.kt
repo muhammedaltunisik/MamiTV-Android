@@ -143,11 +143,11 @@ private fun ContentDiscoveryHub(
             )
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),
-                title = stringResource(R.string.settings_content_discovery_section_sources)
+                title = "Kaynaklar"
             ) {
                 SettingsActionRow(
                     title = stringResource(R.string.addon_title),
-                    subtitle = stringResource(R.string.settings_content_discovery_addons_list_subtitle),
+                    subtitle = "Katalogları ve altyazı eklentilerini yönet",
                     onClick = onNavigateToAddons,
                     leadingIcon = Icons.Default.Extension,
                     modifier = rowModifier(ADDONS_ROW)
@@ -159,6 +159,18 @@ private fun ContentDiscoveryHub(
                     leadingIcon = Icons.Default.Dns,
                     modifier = Modifier.focusRequester(serversFocusRequester)
                 )
+                val liveContext = androidx.compose.ui.platform.LocalContext.current
+                SettingsActionRow(
+                    title = "Canlı TV",
+                    subtitle = "Kanallar, kumanda, ses ve yayın kaynakları",
+                    onClick = {
+                        generateSequence(liveContext) { (it as? android.content.ContextWrapper)?.baseContext }
+                            .filterIsInstance<android.app.Activity>().firstOrNull()
+                            ?.let { com.nuvio.tv.live.LiveSettings(it).show() }
+                    },
+                    leadingIcon = Icons.Default.Reorder,
+                    modifier = Modifier
+                )
                 if (showPlugins) {
                     SettingsActionRow(
                         title = stringResource(R.string.plugin_title),
@@ -167,12 +179,22 @@ private fun ContentDiscoveryHub(
                         leadingIcon = Icons.Default.Power,
                         modifier = rowModifier(PLUGINS_ROW)
                     )
+                    val activity = generateSequence(androidx.compose.ui.platform.LocalContext.current) {
+                        (it as? android.content.ContextWrapper)?.baseContext
+                    }.filterIsInstance<android.app.Activity>().firstOrNull()
+                    SettingsActionRow(
+                        title = "GitHub yayın kaynakları",
+                        subtitle = "Film ve dizi sağlayıcılarını gör ve depoyu yönet",
+                        onClick = { activity?.let { com.nuvio.tv.core.plugin.ProviderFeed.showList(it) } },
+                        leadingIcon = Icons.Default.Reorder,
+                        modifier = Modifier
+                    )
                 }
             }
             if (showCatalogOrder || showCollections) {
                 SettingsGroupCard(
                     modifier = Modifier.fillMaxWidth(),
-                    title = stringResource(R.string.settings_content_discovery_section_home)
+                    title = "Ana sayfa"
                 ) {
                     if (showCatalogOrder) {
                         SettingsActionRow(

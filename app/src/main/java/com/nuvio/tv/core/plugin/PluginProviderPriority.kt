@@ -2,6 +2,22 @@ package com.nuvio.tv.core.plugin
 
 import com.nuvio.tv.domain.model.scraperIdFromPluginBingeGroup
 
+internal object TvBudget {
+    @Volatile var low = false
+    @Volatile var compact = false
+    val providerLimit: Int get() = if (low) 1 else 2
+    val liveBufferMb: Int get() = if (low) 12 else 24
+    val bitmapWorkers: Int get() = if (compact) 2 else 4
+    fun configure(context: android.content.Context) {
+        val service = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val ram = android.app.ActivityManager.MemoryInfo().also { service.getMemoryInfo(it) }.totalMem / 1048576
+        low = service.isLowRamDevice || ram in 1L..1280L
+        compact = low || ram in 1L..2048L
+    }
+}
+
+internal val providerSlots by lazy { kotlinx.coroutines.sync.Semaphore(TvBudget.providerLimit) }
+
 data class PluginProviderPlayStat(
     val count: Int,
     val latestIndex: Int

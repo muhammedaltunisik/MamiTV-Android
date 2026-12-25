@@ -46,8 +46,8 @@ internal fun UpdateChannelSettings(
     )
 
     SettingsToggleRow(
-        title = stringResource(R.string.about_update_banner_title),
-        subtitle = stringResource(R.string.about_update_banner_subtitle),
+        title = "Uygulama güncellemelerini otomatik kontrol et",
+        subtitle = "Kapalıyken yalnızca elle kontrol edilir. Kanal ve kaynak listeleri ayrı güncellenir.",
         checked = state.updateBannerEnabled,
         onToggle = {
             viewModel.setUpdateBannerEnabled(!state.updateBannerEnabled)
@@ -65,10 +65,13 @@ internal fun UpdateChannelSettings(
         )
     }
 
+    if (!state.autoInstallSupported) {
+        androidx.tv.material3.Text("Otomatik kurulum kapalı. Bu Android sürümü sessiz kurulumu desteklemiyor.")
+    }
     if (state.autoInstallSupported) {
         SettingsToggleRow(
             title = stringResource(R.string.about_update_auto_install_title),
-            subtitle = stringResource(R.string.about_update_auto_install_subtitle),
+            subtitle = "Resmî sürüm özel değişikliklerin üzerine yazabilir. Kapalı tutman önerilir.",
             checked = state.autoInstallEnabled,
             onToggle = {
                 viewModel.setAutoInstallEnabled(!state.autoInstallEnabled)

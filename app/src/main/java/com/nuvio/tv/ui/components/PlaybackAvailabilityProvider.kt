@@ -11,7 +11,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.streams.PlaybackAvailability
 import com.nuvio.tv.core.usenet.UsenetSourceSettings
-import com.nuvio.tv.data.local.PluginDataStore
+import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.data.mediaserver.ServerRepository
 import com.nuvio.tv.data.mediaserver.ServerStreams
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -33,22 +33,14 @@ internal val LocalPlaybackAvailability = compositionLocalOf { PlaybackAvailabili
 @HiltViewModel
 internal class PlaybackAvailabilityViewModel @Inject constructor(
     addonRepository: AddonRepository,
-    pluginDataStore: PluginDataStore,
+    pluginManager: dagger.Lazy<PluginManager>,
     metaRepository: MetaRepository,
     usenetSettings: UsenetSourceSettings,
     serverRepository: ServerRepository,
     serverStreams: ServerStreams
 ) : ViewModel() {
     private val enabledScrapers = if (AppFeaturePolicy.pluginsEnabled) {
-        combine(
-            pluginDataStore.scrapers,
-            pluginDataStore.repositories,
-            pluginDataStore.pluginsEnabled
-        ) { scrapers, repos, enabled ->
-            if (!enabled) return@combine emptyList()
-            val repoIds = repos.mapTo(HashSet(repos.size)) { it.id }
-            scrapers.filter { it.enabled && it.repositoryId in repoIds }
-        }
+        pluginManager.get().enabledScrapers
     } else {
         flowOf(emptyList())
     }

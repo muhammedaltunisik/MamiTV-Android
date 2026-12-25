@@ -322,14 +322,22 @@ class CatalogRepositoryImpl(
             "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=$url"
         )
 
-        return when (val result = safeApiCall(context) { api.getCatalog(url) }) {
+        val primary = safeApiCall(context) { api.getCatalog(url) }
+        val useBackup = primary is NetworkResult.Error && addonId == "org.bigbull.trcatalog" &&
+            catalogId.startsWith("grp-") && type in setOf("movie", "series") &&
+            extraArgs.isEmpty() && skip == 0
+        val result = if (useBackup) {
+            val backup = "https://raw.githubusercontent.com/F0Rextasy/bigbullapp-cs/master/nuvio/addon/catalog/$type/$catalogId.json"
+            safeApiCall(context) { api.getCatalog(backup) }
+        } else primary
+        return when (result) {
             is NetworkResult.Success -> {
                 val rawItemCount = result.data.metas.size
                 val posterPattern = layoutPreferenceDataStore.customPosterUrlPattern
                     .let { flow -> flow.first() }
                 val enabledScreens = layoutPreferenceDataStore.customPosterEnabledScreens.first()
 
-                val items = result.data.metas
+                val items = result.data.metas.let { if (useBackup) it.take(40) else it }
                     .mapNotNull { it?.toDomainOrNull(type, addonBaseUrl) }
                     .distinctBy { it.id }
                     .withCustomPosterUrls(
@@ -350,7 +358,7 @@ class CatalogRepositoryImpl(
                     rawType = type,
                     items = items,
                     isLoading = false,
-                    hasMore = supportsSkip && rawItemCount > 0,
+                    hasMore = !useBackup && supportsSkip && rawItemCount > 0,
                     currentPage = if (skipStep > 0) skip / skipStep else 0,
                     supportsSkip = supportsSkip,
                     skipStep = skipStep,

@@ -19,6 +19,47 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StreamSearchSessionCacheTest {
+    @Test
+    fun `abandoned search stops after the player handoff window`() = runTest {
+        val cache = StreamSearchSessionCache(scope = backgroundScope)
+        val stopped = CompletableDeferred<Unit>()
+        val key = mediaKey("", "")
+        cache.observe(key, false) {
+            flow {
+                try {
+                    emit(NetworkResult.Success(listOf(AddonStreams("A", null, emptyList()))))
+                    kotlinx.coroutines.awaitCancellation()
+                } finally {
+                    stopped.complete(Unit)
+                }
+            }
+        }.first { it is NetworkResult.Success }
+
+        delay(4_999)
+        assertFalse(stopped.isCompleted)
+        delay(2)
+        assertEquals(true, stopped.isCompleted)
+        assertNull(cache.peek(key))
+    }
+
+    @Test
+    fun `player reuses picker search without cancelling the active producer`() = runTest {
+        val cache = StreamSearchSessionCache(scope = backgroundScope)
+        val key = mediaKey("", "")
+        val starts = AtomicInteger()
+        val results = cache.observe(key, false) {
+            flow {
+                starts.incrementAndGet()
+                emit(NetworkResult.Success(listOf(AddonStreams("A", null, emptyList()))))
+                delay(6_000)
+                emit(NetworkResult.Success(listOf(AddonStreams("B", null, emptyList()))))
+            }
+        }
+        results.first { it is NetworkResult.Success }
+        delay(1_000)
+        results.first { it is NetworkResult.Success && it.data.single().addonName == "B" }
+        assertEquals(1, starts.get())
+    }
 
     @Test
     fun `full search leaves an in-flight plugin continuation running`() = runTest {

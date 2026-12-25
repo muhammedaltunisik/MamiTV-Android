@@ -12,6 +12,8 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.nuvio.tv.launcher.Section
+import com.nuvio.tv.launcher.showSectionMenu
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
@@ -32,6 +34,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup as tvFocusGroup
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -398,6 +401,7 @@ open class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
+        val fromPicker = intent.getBooleanExtra(Section.EXTRA_SECTION, false)
         val (animationRes, iconRes) = theme.obtainStyledAttributes(
             intArrayOf(R.attr.launchAnimation, SplashR.attr.windowSplashScreenAnimatedIcon)
         ).use {
@@ -405,6 +409,9 @@ open class MainActivity : ComponentActivity() {
         }
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+        if (fromPicker) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.nuvio.tv.core.plugin.ProviderFeed.refresh(applicationContext)
+        }
         isFirstResumeAfterCreate = true
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
 
@@ -424,7 +431,7 @@ open class MainActivity : ComponentActivity() {
             intentFlags = intent?.flags ?: 0
         )
         val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
-        if (isFreshLaunch && launchContentId == null && animationRes != 0 &&
+        if (!fromPicker && isFreshLaunch && launchContentId == null && animationRes != 0 &&
             intent?.action != Intent.ACTION_VIEW && intent?.data == null
         ) {
             launchAnimation = LaunchAnimationState(animationRes, iconRes)
@@ -453,7 +460,7 @@ open class MainActivity : ComponentActivity() {
             var focusedSplashBgUrl by remember { mutableStateOf<String?>(null) }
             var focusedSplashCacheKey by remember { mutableStateOf<String?>(null) }
             var focusedSplashTheme by remember { mutableStateOf<AppTheme?>(null) }
-            var onboardingCompletedThisSession by remember { mutableStateOf(false) }
+            var onboardingCompletedThisSession by remember { mutableStateOf(fromPicker) }
             var onboardingProfileSyncInProgress by remember { mutableStateOf(false) }
             val hasSeenAuthQrFlow = remember(appOnboardingDataStore) {
                 appOnboardingDataStore.hasSeenAuthQrOnFirstLaunch.map<Boolean, Boolean?> { it }
@@ -688,6 +695,14 @@ open class MainActivity : ComponentActivity() {
                 amoledSurfacesMode = mainUiPrefs.amoledSurfacesMode,
                 settingsUiStyle = mainUiPrefs.settingsUiStyle
             ) {
+                val sectionPalette = com.nuvio.tv.launcher.SectionColors.from(
+                    NuvioTheme.colors, mainUiPrefs.theme.brandWordmarkResource
+                )
+                if (mainUiPrefs.hasChosenLayout != null && mainUiPrefs.experienceModeLoaded) {
+                    androidx.compose.runtime.LaunchedEffect(sectionPalette) {
+                        sectionPalette.save(applicationContext)
+                    }
+                }
                 val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
                 val bringIntoViewSpec = if (mainUiPrefs.smoothBringIntoViewEnabled) {
                     NuvioScrollDefaults.smoothScrollSpec
@@ -908,7 +923,7 @@ open class MainActivity : ComponentActivity() {
                         )
                     } else {
 
-                    val layoutChosen = mainUiPrefs.hasChosenLayout
+                    val layoutChosen = mainUiPrefs.hasChosenLayout?.let { it || fromPicker }
                     val prefsLoading = layoutChosen == null || !mainUiPrefs.experienceModeLoaded || installedAddons == null
                     if (!prefsLoading) {
                     val effectiveExperienceMode = mainUiPrefs.experienceMode
@@ -969,7 +984,7 @@ open class MainActivity : ComponentActivity() {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
                     val modernSidebarBlurEnabled =
-                        mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                        !fromPicker && mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -1279,7 +1294,9 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
                     val handleExitApp: () -> Unit = {
-                        if (!confirmExitEnabled || backPressedOnce) {
+                        if (fromPicker) {
+                            finish()
+                        } else if (!confirmExitEnabled || backPressedOnce) {
                             finishAffinity()
                             finishAndRemoveTask()
                             if (confirmExitEnabled) {
@@ -1322,7 +1339,11 @@ open class MainActivity : ComponentActivity() {
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
-                                if (modernSidebarEnabled) {
+                                if (fromPicker) {
+                                    TvTopNavigation(mainUiPrefs.theme.brandWordmarkResource, navController, startDestination, currentRoute, rootRoutes,
+                                        drawerItems, selectedDrawerRoute, profiles.size > 1, handleSwitchProfile,
+                                        { optimisticRoute = it }, handleExitApp)
+                                } else if (modernSidebarEnabled) {
                                     ModernSidebarScaffold(
                                         longPressBackHeld = longPressBackHeld,
                                         navController = navController,
@@ -1615,6 +1636,7 @@ private fun LegacySidebarScaffold(
     onNavigate: (String) -> Unit,
     onExitApp: () -> Unit
 ) {
+    val sectionHost = androidx.activity.compose.LocalActivity.current as? MainActivity
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -1712,6 +1734,10 @@ private fun LegacySidebarScaffold(
                         .onFocusChanged { drawerHasFocus = it.hasFocus }
                         .onPreviewKeyEvent { keyEvent ->
                             if (keyEvent.type == KeyEventType.KeyDown) {
+                                if (keyEvent.key == Key.DirectionLeft && sectionHost != null) {
+                                    sectionHost.showSectionMenu(Section.MOVIES)
+                                    return@onPreviewKeyEvent true
+                                }
                                 legacyDrawerInteractionVersion++
                             }
                             val closeKey = if (isRtl) Key.DirectionLeft else Key.DirectionRight
@@ -2071,6 +2097,7 @@ private fun ModernSidebarScaffold(
     val drawerItemFocusRequesters = rememberDrawerItemFocusRequesters(drawerItems)
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
+    val sectionHost = androidx.activity.compose.LocalActivity.current as? MainActivity
     var isSidebarExpanded by remember { mutableStateOf(false) }
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
@@ -2362,6 +2389,10 @@ private fun ModernSidebarScaffold(
                     .onPreviewKeyEvent { keyEvent ->
                         if (!isSidebarExpanded || keyEvent.type != KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
+                        }
+                        if (keyEvent.key == Key.DirectionLeft && sectionHost != null) {
+                            sectionHost.showSectionMenu(Section.MOVIES)
+                            return@onPreviewKeyEvent true
                         }
                         val focusedDrawerIndex = focusedDrawerIndexState.intValue
                         when (keyEvent.key) {
@@ -2714,4 +2745,111 @@ object LocaleCache {
 
     @Volatile
     var localeTag: String = UNSET
+}
+
+
+@Composable
+private fun TvTopNavigation(
+    wordmark: Int,
+    controller: NavHostController, start: String, route: String?, roots: Set<String>,
+    tabs: List<DrawerItem>, selected: String?, profiles: Boolean, switchProfile: () -> Unit,
+    select: (String) -> Unit, exit: () -> Unit
+) {
+    val host = androidx.activity.compose.LocalActivity.current as? MainActivity
+    val visible = route in roots
+    val content = remember { FocusRequester() }
+    val activeTab = remember { FocusRequester() }
+    var inBar by remember { mutableStateOf(false) }
+    val manager = LocalFocusManager.current
+    fun openBar() { runCatching { activeTab.requestFocus() } }
+    BackHandler(enabled = visible) { if (inBar) exit() else openBar() }
+    Column(Modifier.fillMaxSize()) {
+        if (visible) Row(
+            Modifier.fillMaxWidth().height(54.dp).background(NuvioTheme.colors.BackgroundElevated)
+                .padding(horizontal = 24.dp).onFocusChanged { inBar = it.hasFocus }
+                .onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionDown) {
+                        if (!runCatching { content.requestFocus() }.getOrDefault(false)) {
+                            manager.moveFocus(FocusDirection.Down)
+                        }
+                        true
+                    } else false
+                }.focusProperties {
+                    onEnter = {
+                        // Never jump diagonally from a leftmost poster into the bar.
+                        if (requestedFocusDirection == FocusDirection.Left) cancelFocusChange()
+                    }
+                }.tvFocusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Image(painterResource(wordmark), null,
+                Modifier.width(76.dp).height(28.dp).padding(end = 14.dp))
+            tabs.forEachIndexed { i, tab ->
+                val current = tab.route == (selected ?: tabs.first().route)
+                val label = when (tab.route) {
+                    Screen.Home.route -> "Ana Sayfa"
+                    Screen.Search.route -> "Ara"
+                    Screen.Library.route -> "Kütüphane"
+                    Screen.Settings.route -> "Ayarlar"
+                    Screen.Discover.route -> "Keşfet"
+                    Screen.Calendar.route -> "Takvim"
+                    else -> tab.label
+                }
+                TvNavChip(label, current, Modifier
+                    .then(if (current) Modifier.focusRequester(activeTab) else Modifier)
+                    .onPreviewKeyEvent {
+                        if (i == 0 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
+                            if (it.nativeKeyEvent.repeatCount == 0) host?.showSectionMenu(Section.MOVIES)
+                            true
+                        } else false
+                    }) {
+                    select(tab.route)
+                    navigateToDrawerRoute(controller, route, tab.route)
+                }
+            }
+            androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+            if (profiles) TvNavChip("Profil", action = switchProfile)
+            TvNavChip("Canlı TV") {
+                if (host != null && !host.isFinishing && !host.isDestroyed) Section.LIVE.open(host)
+            }
+        }
+        Box(Modifier.fillMaxSize().onKeyEvent {
+            // Let text fields, sliders and carousels consume their own keys first.
+            if (!visible || it.type != KeyEventType.KeyDown) return@onKeyEvent false
+            when (it.key) {
+                Key.DirectionLeft -> {
+                    if (!manager.moveFocus(FocusDirection.Left) && it.nativeKeyEvent.repeatCount == 0) {
+                        host?.showSectionMenu(Section.MOVIES)
+                    }
+                    true
+                }
+                Key.DirectionUp -> {
+                    if (!manager.moveFocus(FocusDirection.Up)) openBar()
+                    true
+                }
+                else -> false
+            }
+        }) {
+            CompositionLocalProvider(LocalContentFocusRequester provides content,
+                LocalSidebarExpanded provides inBar, LocalRootContentInset provides 0.dp) {
+                NuvioNavHost(navController = controller, startDestination = start,
+                    hideBuiltInHeaders = true, discoverIsRoot = Screen.Discover.route in roots)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvNavChip(label: String, current: Boolean = false, modifier: Modifier = Modifier, action: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Text(label, fontSize = 14.sp, maxLines = 1,
+        color = if (focused) NuvioTheme.colors.OnSecondary else if (current) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
+        modifier = modifier.onFocusChanged { focused = it.isFocused }
+            .background(when {
+                focused -> NuvioTheme.colors.Secondary
+                current -> NuvioTheme.colors.FocusBackground
+                else -> Color.Transparent
+            }, RoundedCornerShape(20.dp))
+            .clickable(onClick = action).padding(horizontal = 10.dp, vertical = 7.dp))
 }

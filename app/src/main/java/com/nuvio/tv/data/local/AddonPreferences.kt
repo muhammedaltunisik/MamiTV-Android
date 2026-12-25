@@ -25,6 +25,7 @@ class AddonPreferences @Inject constructor(
 ) {
     companion object {
         private const val FEATURE = "addon_preferences"
+        private const val TURKISH_CATALOG = "https://katalog.bigbullapp.com"
     }
 
     private fun effectiveProfileId(): Int {
@@ -67,10 +68,10 @@ class AddonPreferences @Inject constructor(
         factory.get(pid, FEATURE).data.map { preferences ->
             val json = preferences[orderedUrlsKey]
             if (json != null) {
-                parseUrlList(json)
+                localizedDefaults(parseUrlList(json))
             } else {
                 val legacySet = preferences[legacyUrlsKey] ?: getDefaultAddons()
-                legacySet.toList()
+                localizedDefaults(legacySet.toList())
             }
         }
     }
@@ -182,10 +183,10 @@ class AddonPreferences @Inject constructor(
     private fun getCurrentList(preferences: Preferences): List<String> {
         val json = preferences[orderedUrlsKey]
         return if (json != null) {
-            parseUrlList(json)
+            localizedDefaults(parseUrlList(json))
         } else {
             val legacySet = preferences[legacyUrlsKey] ?: getDefaultAddons()
-            legacySet.toList()
+            localizedDefaults(legacySet.toList())
         }
     }
 
@@ -238,8 +239,13 @@ class AddonPreferences @Inject constructor(
         }
     }
 
+    // Upgrade only untouched starter lists. Preserve custom sources and their order.
+    private fun localizedDefaults(urls: List<String>): List<String> =
+        if (urls == listOf("https://v3-cinemeta.strem.io", "https://opensubtitles-v3.strem.io"))
+            getDefaultAddons().toList() else urls
+
     private fun getDefaultAddons(): Set<String> = setOf(
-        "https://v3-cinemeta.strem.io",
+        TURKISH_CATALOG,
         "https://opensubtitles-v3.strem.io"
     )
 }

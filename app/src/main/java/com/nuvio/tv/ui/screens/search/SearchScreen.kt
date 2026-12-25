@@ -922,6 +922,15 @@ fun SearchScreen(
                             )
                         }
 
+                        if (!uiState.isSearching && !hasPendingUnsubmittedQuery &&
+                            uiState.canExpandSearch) {
+                            item(key = "extended_search") {
+                                androidx.tv.material3.Button(onClick = { viewModel.expandSearch() }) {
+                                    androidx.tv.material3.Text("Diğer kataloglarda ara")
+                                }
+                            }
+                        }
+
                         // Results are up but more catalogs are still answering, as on mobile.
                         if (uiState.isSearching || hasPendingUnsubmittedQuery) {
                             item(key = "search_loading_more") {

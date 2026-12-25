@@ -15,6 +15,9 @@ import com.nuvio.tv.domain.model.toStreamClearKeys
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
 import okhttp3.Call
@@ -41,7 +44,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "PluginRuntime"
-private const val PLUGIN_TIMEOUT_MS = 60_000L
+private const val PLUGIN_TIMEOUT_MS = 18_000L
 private const val MAX_FETCH_RESPONSE_BYTES = 1024 * 1024
 private const val MAX_FETCH_BODY_CHARS = 1024 * 1024
 @Singleton
@@ -58,7 +61,7 @@ class PluginRuntime @Inject constructor() {
         .followSslRedirects(true)
         .proxy(java.net.Proxy.NO_PROXY)
         .dispatcher(okhttp3.Dispatcher(
-            java.util.concurrent.Executors.newCachedThreadPool { runnable ->
+            java.util.concurrent.Executors.newFixedThreadPool(if (TvBudget.low) 3 else 6) { runnable ->
                 Thread({
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                     runnable.run()
@@ -242,11 +245,12 @@ class PluginRuntime @Inject constructor() {
         val inFlightCalls = ConcurrentHashMap.newKeySet<Call>()
 
         val job = coroutineContext[kotlinx.coroutines.Job]
-        val cancellationRegistration = job?.invokeOnCompletion { cause ->
-            if (cause is kotlinx.coroutines.CancellationException) {
-                Log.d(TAG, "Scraper $scraperId coroutine cancelled! Cancelling ${inFlightCalls.size} in-flight HTTP calls.")
-                inFlightCalls.forEach { call -> call.cancel() }
-            }
+        // A completion callback runs too late when QuickJS is blocked in Call.execute().
+        val watchdog = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(
+            Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED
+        ) {
+            try { awaitCancellation() }
+            finally { inFlightCalls.forEach { it.cancel() } }
         }
 
         var resultJson = "[]"
@@ -297,7 +301,7 @@ class PluginRuntime @Inject constructor() {
                             !it.equals("false", ignoreCase = true)
                         } ?: true
                         try {
-                            performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls)
+                            performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls, job)
                         } catch (t: Throwable) {
                             Log.e(TAG, "Async fetch bridge error for $method $url: ${t.message}")
                             gson.toJson(
@@ -329,7 +333,7 @@ class PluginRuntime @Inject constructor() {
                         loadedDocIds.add(docId)
                         
                         // Limit size to 8 active documents to reduce memory footprint while safely supporting parallel scraper requests
-                        if (loadedDocIds.size > 8) {
+                        if (loadedDocIds.size > (if (TvBudget.low) 3 else if (TvBudget.compact) 5 else 8)) {
                             val evictedId = try { loadedDocIds.removeAt(0) } catch (_: Exception) { null }
                             if (evictedId != null) {
                                 documentCache.remove(evictedId)
@@ -501,7 +505,7 @@ class PluginRuntime @Inject constructor() {
             Log.e(TAG, "Plugin execution failed: ${e.message}", e)
             throw e
         } finally {
-            cancellationRegistration?.dispose()
+            watchdog.cancel()
             // Clean up caches
             documentCache.clear()
             elementCache.clear()
@@ -519,7 +523,8 @@ class PluginRuntime @Inject constructor() {
         bodyKind: String,
         body: String,
         followRedirects: Boolean,
-        inFlightCalls: MutableSet<Call>
+        inFlightCalls: MutableSet<Call>,
+        job: kotlinx.coroutines.Job?
     ): String {
         Log.d(TAG, "Fetch: $method $url bodyKind=$bodyKind")
         return try {
@@ -590,6 +595,8 @@ class PluginRuntime @Inject constructor() {
             inFlightCalls.add(call)
 
             try {
+                job?.ensureActive()
+                call.timeout().timeout(7, TimeUnit.SECONDS)
                 val response = call.execute()
 
                 response.use { httpResponse ->

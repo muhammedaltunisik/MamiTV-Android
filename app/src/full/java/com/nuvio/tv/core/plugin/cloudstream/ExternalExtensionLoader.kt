@@ -287,7 +287,7 @@ class ExternalExtensionLoader @Inject constructor(
                 null,
                 context.classLoader
             )
-            classLoaderCache[scraperId] = classLoader
+            rememberLoader(scraperId, classLoader)
 
             // Check for critical class shadowing
             try {
@@ -461,7 +461,7 @@ class ExternalExtensionLoader @Inject constructor(
                 null,
                 context.classLoader
             )
-            classLoaderCache[scraperId] = classLoader
+            rememberLoader(scraperId, classLoader)
 
             val allClasses: List<String>
             try {
@@ -614,6 +614,7 @@ class ExternalExtensionLoader @Inject constructor(
                     )
                 }
 
+                rememberLoader(scraperId, classLoader)
                 val plugin = findAndLoadPlugin(classLoader, dexFile)
                 if (plugin != null) {
                     val activity = AcraApplication.getActivity()
@@ -661,15 +662,25 @@ class ExternalExtensionLoader @Inject constructor(
     }
 
     fun deleteExtension(scraperId: String) {
-        apiCache.keys.filter { it.startsWith(scraperId) }.forEach { apiCache.remove(it) }
+        apiCache.keys.filter { it == scraperId || it.startsWith("$scraperId:") }.forEach { apiCache.remove(it) }
         classLoaderCache.remove(scraperId)
         extractorPreloadedIds.remove(scraperId)
         File(extensionsDir, "${safeFileName(scraperId)}.cs3").delete()
         Log.d(TAG, "Deleted extension $scraperId")
     }
 
+    @Synchronized
+    private fun rememberLoader(id: String, loader: DexClassLoader) {
+        classLoaderCache[id] = loader
+        val cap = if (com.nuvio.tv.core.plugin.TvBudget.compact) 4 else 8
+        while (classLoaderCache.size > cap) {
+            val victim = classLoaderCache.keys.firstOrNull { it != id } ?: break
+            evictCache(victim)
+        }
+    }
+
     fun evictCache(scraperId: String) {
-        apiCache.keys.filter { it.startsWith(scraperId) }.forEach { apiCache.remove(it) }
+        apiCache.keys.filter { it == scraperId || it.startsWith("$scraperId:") }.forEach { apiCache.remove(it) }
         classLoaderCache.remove(scraperId)
         extractorPreloadedIds.remove(scraperId)
     }

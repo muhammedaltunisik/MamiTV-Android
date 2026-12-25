@@ -33,9 +33,9 @@ class UpdatePreferences @Inject constructor(
 
     private val ignoredTagKey = stringPreferencesKey("ignored_release_tag")
     private val lastCheckAtKey = longPreferencesKey("last_check_at_ms")
-    private val updateBannerEnabledKey = booleanPreferencesKey("update_banner_enabled")
+    private val updateBannerEnabledKey = booleanPreferencesKey("mamitv_update_banner_enabled")
     private val updateChannelKey = stringPreferencesKey("update_channel")
-    private val autoInstallEnabledKey = booleanPreferencesKey("auto_install_enabled")
+    private val autoInstallEnabledKey = booleanPreferencesKey("mamitv_auto_install_enabled")
     private val downloadedTagKey = stringPreferencesKey("downloaded_release_tag")
     private val downloadedApkPathKey = stringPreferencesKey("downloaded_apk_path")
     private val autoInstalledTagKey = stringPreferencesKey("auto_installed_release_tag")
@@ -52,7 +52,7 @@ class UpdatePreferences @Inject constructor(
     }
 
     val updateBannerEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[updateBannerEnabledKey] ?: true
+        prefs[updateBannerEnabledKey] ?: false
     }
 
     val updateChannel: Flow<UpdateChannel> = dataStore.data.map { prefs ->

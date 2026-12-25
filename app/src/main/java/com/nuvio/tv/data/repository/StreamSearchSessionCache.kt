@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -51,9 +52,11 @@ internal class StreamSearchSessionCache(
         val state: MutableStateFlow<Snapshot>
     ) {
         lateinit var job: Job
+        var observers = 0
+        var idleCleanup: Job? = null
         @Volatile var invalidated: Boolean = false
         var completedAtMs: Long? = null
-        var lastSuccessfulResult: NetworkResult.Success<List<AddonStreams>>? = null
+        @Volatile var lastSuccessfulResult: NetworkResult.Success<List<AddonStreams>>? = null
     }
 
     private val mutex = Mutex()
@@ -65,16 +68,37 @@ internal class StreamSearchSessionCache(
         producer: () -> Flow<NetworkResult<List<AddonStreams>>>
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
         val session = acquireSession(key, forceRefresh, producer)
-        var emittedVersion = -1L
-        emitAll(
-            session.state.transformWhile { snapshot ->
+        try {
+            var emittedVersion = -1L
+            emitAll(session.state.transformWhile { snapshot ->
                 if (snapshot.version != emittedVersion) {
                     emittedVersion = snapshot.version
                     emit(snapshot.result)
                 }
                 !snapshot.isComplete
+            })
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    session.observers--
+                    trimToSizeLocked()
+                    if (session.observers == 0 && !session.invalidated && !session.state.value.isComplete) {
+                        // Give the player time to attach after the source picker disappears.
+                        session.idleCleanup = scope.launch {
+                            delay(5_000)
+                            mutex.withLock {
+                                if (session.observers == 0 && !session.state.value.isComplete &&
+                                    sessions[key] === session
+                                ) {
+                                    sessions.remove(key)
+                                    session.cancelAndComplete()
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        )
+        }
     }
 
     /**
@@ -116,10 +140,16 @@ internal class StreamSearchSessionCache(
             if (forceRefresh) {
                 sessions.remove(key)?.cancelAndComplete()
             } else {
-                sessions[key]?.let { return@withLock it }
+                sessions[key]?.let {
+                    it.idleCleanup?.cancel()
+                    it.idleCleanup = null
+                    it.observers++
+                    return@withLock it
+                }
             }
 
             createSession(key, producer).also { session ->
+                session.observers++
                 sessions[key] = session
                 trimToSizeLocked()
                 created = session
@@ -169,7 +199,7 @@ internal class StreamSearchSessionCache(
                     )
                 }
             } finally {
-                completeSession(key, session)
+                withContext(NonCancellable) { completeSession(key, session) }
             }
         }
         return session
@@ -191,6 +221,8 @@ internal class StreamSearchSessionCache(
         }
         mutex.withLock {
             if (sessions[key] !== session) return@withLock
+            session.idleCleanup?.cancel()
+            session.idleCleanup = null
             if (session.lastSuccessfulResult != null) {
                 session.completedAtMs = nowMs()
             } else {
@@ -230,16 +262,15 @@ internal class StreamSearchSessionCache(
 
     private fun trimToSizeLocked() {
         while (sessions.size > maxEntries) {
-            val iterator = sessions.entries.iterator()
-            if (!iterator.hasNext()) return
-            val session = iterator.next().value
-            iterator.remove()
-            session.cancelAndComplete()
+            val entry = sessions.entries.firstOrNull { it.value.observers == 0 } ?: return
+            sessions.remove(entry.key)?.cancelAndComplete()
         }
     }
 
     private fun Session.cancelAndComplete() {
         invalidated = true
+        idleCleanup?.cancel()
+        idleCleanup = null
         state.update { current -> current.copy(isComplete = true) }
         job.cancel()
     }

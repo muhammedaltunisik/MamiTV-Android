@@ -287,11 +287,11 @@ class LayoutPreferenceDataStore @Inject constructor(
     }
 
     val modernPosterLabelsEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[modernPosterLabelsEnabledKey] ?: false
+        prefs[modernPosterLabelsEnabledKey] ?: true
     }
 
     val catalogAddonNameEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[catalogAddonNameEnabledKey] ?: true
+        prefs[catalogAddonNameEnabledKey] ?: false
     }
 
     val catalogTypeSuffixEnabled: Flow<Boolean> = profileFlow { prefs ->
@@ -303,7 +303,7 @@ class LayoutPreferenceDataStore @Inject constructor(
     }
 
     val focusedPosterBackdropExpandEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[focusedPosterBackdropExpandEnabledKey] ?: true
+        prefs[focusedPosterBackdropExpandEnabledKey] ?: false
     }
 
     val focusedPosterBackdropExpandDelaySeconds: Flow<Int> = profileFlow { prefs ->

@@ -24,6 +24,10 @@ private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
 class TmdbService @Inject constructor(
     private val tmdbApi: TmdbApi
 ) {
+    private val catalogClient by lazy {
+        okhttp3.OkHttpClient.Builder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
     // Cache: IMDB ID -> TMDB ID (keyed by "$imdbId:$mediaType")
     private val imdbToTmdbCache = ConcurrentHashMap<String, Int>()
     
@@ -68,6 +72,32 @@ class TmdbService @Inject constructor(
         try {
             Log.d(TAG, "Looking up TMDB ID for IMDB: $imdbId (type: $mediaType)")
             
+            if (TMDB_API_KEY.isBlank()) {
+                // The Turkish catalog already publishes the mapping needed by local providers.
+                val type = if (normalizedType == "movie") "movie" else "series"
+                val id = if (imdbId.matches(Regex("tt[0-9]+"))) {
+                    listOf("katalog.bigbullapp.com", "v3-cinemeta.strem.io").firstNotNullOfOrNull { host ->
+                        val request = okhttp3.Request.Builder()
+                            .url("https://$host/meta/$type/$imdbId.json").build()
+                        try {
+                            catalogClient.newCall(request).execute().use { result ->
+                                if (!result.isSuccessful) null else org.json.JSONObject(result.body?.string().orEmpty())
+                                    .optJSONObject("meta")?.optInt("moviedb_id")?.takeIf { it > 0 }
+                            }
+                        } catch (_: java.io.IOException) {
+                            null
+                        } catch (_: org.json.JSONException) {
+                            null
+                        }
+                    }
+                } else null
+                if (id != null) {
+                    imdbToTmdbCache[cacheKey] = id
+                    tmdbToImdbCache["$id:$normalizedType"] = imdbId
+                }
+                requestDeferred.complete(id)
+                return@withContext id
+            }
             val response = tmdbApi.findByExternalId(
                 externalId = imdbId,
                 apiKey = TMDB_API_KEY,

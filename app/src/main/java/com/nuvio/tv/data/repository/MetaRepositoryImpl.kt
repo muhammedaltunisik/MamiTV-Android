@@ -138,6 +138,21 @@ class MetaRepositoryImpl @Inject constructor(
     private val inFlightAddonMeta = ConcurrentHashMap<String, Deferred<MetaLookupResult>>()
     private val inFlightPrimaryMeta = ConcurrentHashMap<String, Deferred<Meta?>>()
 
+    private suspend fun fetchWithBackup(url: String): retrofit2.Response<com.nuvio.tv.data.remote.dto.MetaResponseDto> {
+        val root = "https://katalog.bigbullapp.com/meta/"
+        if (!url.startsWith(root) || !url.removePrefix(root).matches(Regex("(movie|series)/tt[0-9]+[.]json"))) {
+            return api.getMeta(url)
+        }
+        try {
+            val primary = api.getMeta(url)
+            if (primary.isSuccessful && primary.body()?.meta != null) return primary
+            primary.errorBody()?.close()
+        } catch (_: java.io.IOException) {
+            // The alternate service uses the same IMDb identifier.
+        }
+        return api.getMeta(url.replaceFirst(root, "https://v3-cinemeta.strem.io/meta/"))
+    }
+
     override fun getMeta(
         addonBaseUrl: String,
         type: String,
@@ -206,7 +221,7 @@ class MetaRepositoryImpl @Inject constructor(
         val deferred = inFlightMeta.getOrPut(cacheKey) {
             repositoryScope.async {
                 try {
-                    val response = api.getMeta(url)
+                    val response = fetchWithBackup(url)
                     if (response.isSuccessful) {
                         val metaDto = response.body()?.meta ?: return@async null
                         val meta = metaDto.toDomain(context.getString(R.string.episodes_episode))
@@ -299,7 +314,7 @@ class MetaRepositoryImpl @Inject constructor(
                 attemptedAddonNames += addon.displayName
                 val url = buildMetaUrl(addon.baseUrl, requestedType, id)
                 try {
-                    val response = api.getMeta(url)
+                    val response = fetchWithBackup(url)
                     if (response.isSuccessful) {
                         val metaDto = response.body()?.meta
                         if (metaDto != null) {
@@ -391,7 +406,7 @@ class MetaRepositoryImpl @Inject constructor(
                         loopAddonNames += addon.displayName
                         attempted++
                         try {
-                            val response = api.getMeta(url)
+                            val response = fetchWithBackup(url)
                             if (response.isSuccessful) {
                                 val metaDto = response.body()?.meta
                                 if (metaDto != null) {
@@ -529,7 +544,7 @@ class MetaRepositoryImpl @Inject constructor(
         val deferred = inFlightPrimaryMeta.getOrPut(cacheKey) {
             repositoryScope.async {
                 try {
-                    val response = api.getMeta(url)
+                    val response = fetchWithBackup(url)
                     if (response.isSuccessful) {
                         val metaDto = response.body()?.meta ?: return@async null
                         val meta = metaDto.toDomain(context.getString(R.string.episodes_episode))

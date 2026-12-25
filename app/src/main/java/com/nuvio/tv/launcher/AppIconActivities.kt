@@ -1,15 +1,13 @@
 package com.nuvio.tv.launcher
 
-import com.nuvio.tv.MainActivity
+class AppIconDefault : SectionPicker()
 
-class AppIconDefault : MainActivity()
+class AppIconArcticBlue : SectionPicker()
 
-class AppIconArcticBlue : MainActivity()
+class AppIconEmerald : SectionPicker()
 
-class AppIconEmerald : MainActivity()
+class AppIconRoseGold : SectionPicker()
 
-class AppIconRoseGold : MainActivity()
+class AppIconCopper : SectionPicker()
 
-class AppIconCopper : MainActivity()
-
-class AppIconGraphite : MainActivity()
+class AppIconGraphite : SectionPicker()

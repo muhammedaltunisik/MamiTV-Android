@@ -946,7 +946,13 @@ private fun normalizeCountryLabel(raw: String): String {
     return raw
         .split(",")
         .joinToString(", ") { part ->
-            val code = part.trim()
+            val code = when (val name = part.trim()) {
+                "United States", "United States of America", "USA" -> "US"
+                "United Kingdom", "UK" -> "GB"
+                "South Korea" -> "KR"
+                "Turkey", "Türkiye" -> "TR"
+                else -> name
+            }
             if (code.matches(Regex("[A-Za-z]{2}"))) {
                 Locale("", code).getDisplayCountry(displayLocale).takeIf { it.isNotBlank() } ?: code
             } else {

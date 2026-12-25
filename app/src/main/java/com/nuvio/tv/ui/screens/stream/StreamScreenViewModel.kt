@@ -1124,6 +1124,7 @@ class StreamScreenViewModel @Inject constructor(
     ) {
         val addonNames = installedAddons
             .filter { it.supportsStreamResourceForChip(contentType) }
+            .distinctBy { it.baseUrl }.take(2)
             .map { it.displayName }
 
         val pluginNames = try {

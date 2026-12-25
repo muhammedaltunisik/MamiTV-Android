@@ -350,6 +350,15 @@ class AddonRepositoryImpl(
                 NetworkResult.Success(addon)
             }
             is NetworkResult.Error -> {
+                if (basePath == "https://katalog.bigbullapp.com") {
+                    getCachedManifest(cleanBaseUrl)?.let { return NetworkResult.Success(it) }
+                    val backup = safeApiCall(context) {
+                        api.getManifest("https://v3-cinemeta.strem.io/manifest.json")
+                    }
+                    if (backup is NetworkResult.Success) {
+                        return NetworkResult.Success(backup.data.toDomain("https://v3-cinemeta.strem.io"))
+                    }
+                }
                 Log.w(TAG, "Failed to fetch addon manifest for url=$manifestUrl code=${result.code} message=${result.message}")
                 result
             }

@@ -1,0 +1,766 @@
+package com.nuvio.tv.live
+
+import com.nuvio.tv.launcher.Section
+import android.graphics.Color
+import com.nuvio.tv.core.plugin.ProviderFeed
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.ui.PlayerView
+import com.nuvio.tv.launcher.showSectionMenu
+import com.nuvio.tv.launcher.SectionColors
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.common.MimeTypes
+
+class LiveTvActivity : ComponentActivity(), Player.Listener {
+    private val palette by lazy { SectionColors.read(this) }
+    private var sourceIndex = 0
+    private var attempt = 0L
+    private var audioStarted = false
+    private var confirmed = false
+    private val eventWindow = androidx.media3.common.Timeline.Window()
+    private val audioTimeout = Runnable {
+        if (!switching && current == target && !awaitingFrame && !audioStarted && player?.isPlaying == true) {
+            Log.w("NuvioLive", "Audio timeout: channel ${store.numbers[current]}, source ${sourceIndex + 1}")
+            if (channels[current].urls.size > 1 && prefs.getBoolean("auto", true)) failSource() else {
+                message = "Ses başlamadı"
+                showInfo()
+            }
+        }
+    }
+    private var exhausted = false
+    private lateinit var sourceHint: TextView
+    private var tryingOtherFormat = false
+    private var awaitingFrame = false
+    private var switching = false
+    private val sourceFactory = DefaultHttpDataSource.Factory()
+        .setConnectTimeoutMs(6500).setReadTimeoutMs(8000)
+    private val sources by lazy { DefaultMediaSourceFactory(sourceFactory) }
+    private val watchdog = Runnable {
+        if (current == target && !switching && player != null) failSource()
+    }
+    private val store by lazy { LiveStore(this) }
+    private val channels get() = store.visible
+    private val prefs get() = store.prefs
+    private val cooldown = mutableMapOf<String, Long>()
+    private var starIndices = emptyList<Int>()
+    private var tried = 0
+    private var decoder = "—"
+    private var firstFrameMs = 0L
+    private var starred = false
+    private lateinit var heading: TextView
+    private val settings by lazy {
+        LiveSettings(this) { key ->
+            when (key) {
+                "order", "decoder" -> notifyUser("Canlı TV tekrar açıldığında uygulanacak")
+                "cool", "coolMinutes", "source" -> cooldown.clear()
+                "audioCheck", "audioWait" -> updateAudioTimeout()
+                "history", "historyTime", "recent" -> scheduleHistory()
+            }
+        }
+    }
+
+    private fun initialSource(index: Int): Int {
+        val preferred = preferredSource(index)
+        if (!prefs.getBoolean("auto", true) || !prefs.getBoolean("cool", true)) return preferred
+        val urls = channels[index].urls
+        val now = SystemClock.elapsedRealtime()
+        for (offset in urls.indices) {
+            val candidate = (preferred + offset) % urls.size
+            if ((cooldown[urls[candidate]] ?: 0L) <= now) return candidate
+        }
+        return preferred
+    }
+
+    private fun preferredSource(index: Int): Int {
+        val channel = channels[index]
+        val key = "source:${channel.id}"
+        if (!prefs.getBoolean("remember", true)) return 0
+        val saved = prefs.getString(key, null) ?: return 0
+        val position = channel.urls.indexOfFirst { sourceId(it) == saved }
+        if (position >= 0) return position
+        prefs.edit().remove(key).apply()
+        return 0
+    }
+
+    private fun cycleSource() {
+        val channel = channels[cursor]
+        if (channel.urls.size < 2) return notifyUser("Tek kaynak")
+        val from = if (cursor == target) sourceIndex else preferredSource(cursor)
+        val next = (from + 1) % channel.urls.size
+        select(cursor, 100, manualSource = next)
+    }
+    private val handler = Handler(Looper.getMainLooper())
+    private var player: ExoPlayer? = null
+    private lateinit var video: PlayerView
+    private lateinit var panel: LinearLayout
+    private lateinit var info: LinearLayout
+    private lateinit var title: TextView
+    private lateinit var status: TextView
+    private lateinit var rows: List<TextView>
+    private var current = 0
+    private var previous = 0
+    private var target = 0
+    private var cursor = 0
+    private var digits = ""
+    private var retries = 0
+    private var started = 0L
+    private var message = ""
+    private val hide = Runnable { info.visibility = View.GONE }
+    private val tune = Runnable { play() }
+    private val commitNumber = Runnable {
+        val index = store.numbers.binarySearch(digits.toIntOrNull() ?: 0)
+        digits = ""
+        if (index in channels.indices) select(index, 0) else {
+            notifyUser("Kanal gizli veya bulunamadı")
+            showInfo()
+        }
+    }
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun label(size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+        textSize = size
+        setTextColor(color)
+        gravity = Gravity.CENTER_VERTICAL
+        setSingleLine()
+    }
+    private fun card(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(12).toFloat()
+    }
+    private fun column() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = card(palette.panel)
+        setPadding(dp(18), dp(14), dp(18), dp(14))
+    }
+    private fun name(i: Int) = store.numbers[i].toString().padStart(store.ordered.size.toString().length, '0') + "    " + channels[i].name
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (channels.isEmpty()) {
+            showSetup()
+            return
+        }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            ProviderFeed.refresh(applicationContext, live = true)
+        }
+        val lastChannel = prefs.getString("channel", null)
+        current = channels.indexOfFirst { it.id == lastChannel }.coerceAtLeast(0)
+        previous = current
+        target = current
+        sourceIndex = initialSource(current)
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+        video = PlayerView(this).apply {
+            useController = false
+            setKeepContentOnPlayerReset(true)
+        }
+        root.addView(video, -1, -1)
+        info = column()
+        title = label(24f).apply { setTypeface(typeface, 1) }
+        status = label(14f, palette.muted)
+        info.addView(title)
+        info.addView(status)
+        root.addView(info, FrameLayout.LayoutParams(dp(490), -2, Gravity.BOTTOM or Gravity.START).apply {
+            setMargins(dp(32), 0, 0, dp(26))
+        })
+        panel = column()
+        heading = label(16f, palette.ring)
+        panel.addView(heading, -1, dp(40))
+        rows = List(minOf(7, channels.size)) {
+            label(17f).apply {
+                setPadding(dp(12), 0, 0, 0)
+                panel.addView(this, -1, dp(43))
+            }
+        }
+        sourceHint = label(14f, palette.ring)
+        panel.addView(sourceHint, -1, dp(30))
+        panel.addView(label(13f, palette.muted).apply {
+            text = "OK  Seç    Uzun OK  ★    ←  Kapat"
+        }, -1, dp(36))
+        panel.visibility = View.GONE
+        root.addView(panel, FrameLayout.LayoutParams(dp(306), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
+            marginStart = dp(26)
+        })
+        setContentView(root)
+        onBackPressedDispatcher.addCallback(this) {
+            if (panel.isShown) closePanel() else finish()
+        }
+    }
+
+    private fun showSetup() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val box = column()
+        box.gravity = Gravity.CENTER
+        box.addView(label(24f, palette.ring).apply { text = "MamiTV   /   Canlı TV" })
+        val note = label(16f).apply { text = "Kanal listesi yükleniyor…" }
+        box.addView(note)
+        val retry = android.widget.Button(this).apply { text = "Tekrar dene" }
+        fun refresh() {
+            if (!retry.isEnabled) return
+            retry.isEnabled = false
+            note.text = "Kanal listesi yükleniyor…"
+            lifecycleScope.launch {
+                val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ProviderFeed.refresh(applicationContext, live = true)
+                    !ProviderFeed.channels(applicationContext).isNullOrEmpty()
+                }
+                if (ready) recreate() else {
+                    note.text = "Kanal bulunamadı. Depo adresini ve erişim anahtarını kontrol et."
+                    retry.isEnabled = true
+                }
+            }
+        }
+        box.addView(android.widget.Button(this).apply {
+            text = "GitHub kaynaklarını ayarla"
+            setOnClickListener { ProviderFeed.settings(this@LiveTvActivity) { refresh() } }
+        })
+        retry.setOnClickListener { refresh() }
+        box.addView(retry)
+        box.addView(android.widget.Button(this).apply {
+            text = "Bölüm seçimine dön"
+            setOnClickListener { finish() }
+        })
+        setContentView(box)
+        refresh()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (channels.isEmpty()) return
+        val load = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(4000, 15000, 600, 1800)
+            .setTargetBufferBytes(com.nuvio.tv.core.plugin.TvBudget.liveBufferMb * 1024 * 1024).build()
+        val renderers = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(when (prefs.getInt("decoder", 0)) {
+                1 -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+                2 -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            })
+            .setEnableDecoderFallback(true)
+        val exo = ExoPlayer.Builder(this, renderers).setLoadControl(load).build()
+        player = exo
+        video.player = exo
+        exo.addListener(this)
+        exo.addAnalyticsListener(object : AnalyticsListener {
+            // A late renderer event from the previous zap must not validate this stream.
+            private fun matches(event: AnalyticsListener.EventTime): Boolean {
+                if (player !== exo || switching || current != target) return false
+                if (event.windowIndex !in 0 until event.timeline.windowCount) return false
+                return event.timeline.getWindow(event.windowIndex, eventWindow)
+                    .mediaItem.mediaId == attempt.toString()
+            }
+
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long
+            ) {
+                if (awaitingFrame && matches(eventTime)) firstFrame()
+            }
+
+            override fun onAudioDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long
+            ) {
+                if (!matches(eventTime)) return
+                decoder = decoderName
+                if (com.nuvio.tv.BuildConfig.DEBUG) {
+                    Log.d("NuvioLive", "Audio decoder: $decoderName")
+                }
+            }
+
+            override fun onAudioPositionAdvancing(
+                eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long
+            ) {
+                if (audioStarted || !matches(eventTime)) return
+                audioStarted = true
+                if (com.nuvio.tv.BuildConfig.DEBUG) {
+                    Log.d("NuvioLive", "Audio playing: channel ${store.numbers[current]}, source ${sourceIndex + 1}")
+                }
+                confirmPlayback()
+            }
+        })
+        tried = 0
+        retries = 0
+        exhausted = false
+        play()
+        scheduleSleep()
+    }
+
+    override fun onStop() {
+        releasePlayback()
+        super.onStop()
+    }
+
+    // Do not decode video while the film catalogue is doing its first composition.
+    internal fun releasePlayback() {
+        cancelHistory()
+        switching = true
+        pressing = false
+        handler.removeCallbacksAndMessages(null)
+        val exo = player ?: return
+        digits = ""
+        video.player = null
+        exo.removeListener(this)
+        exo.release()
+        player = null
+    }
+
+    private fun play() {
+        val exo = player ?: return
+        if (current != target) previous = current
+        current = target
+        handler.removeCallbacks(watchdog)
+        handler.removeCallbacks(audioTimeout)
+        cancelHistory()
+        decoder = "—"
+        firstFrameMs = 0L
+        attempt++
+        audioStarted = false
+        confirmed = false
+        switching = false
+        awaitingFrame = true
+        started = SystemClock.elapsedRealtime()
+        message = "Yayın açılıyor…"
+        showInfo()
+        val channel = channels[current]
+        val url = channel.urls[sourceIndex]
+        sourceFactory.setDefaultRequestProperties(channel.headers.getOrNull(sourceIndex).orEmpty())
+        val item = MediaItem.Builder().setMediaId(attempt.toString()).setUri(url)
+        if (tryingOtherFormat) {
+            item.setMimeType(if (url.substringBefore('?').endsWith(".m3u8", true))
+                MimeTypes.VIDEO_MP2T else MimeTypes.APPLICATION_M3U8)
+        }
+        handler.postDelayed(watchdog, prefs.getInt("videoWait", 10) * 1000L)
+        exo.setMediaSource(sources.createMediaSource(item.build()))
+        exo.prepare()
+        exo.play()
+    }
+
+    private fun firstFrame() {
+        firstFrameMs = SystemClock.elapsedRealtime() - started
+        awaitingFrame = false
+        handler.removeCallbacks(watchdog)
+        Log.i("NuvioLive", "First frame: ${channels[current].name} ${SystemClock.elapsedRealtime() - started} ms")
+        message = ""
+        showInfo()
+        if (audioStarted) confirmPlayback() else updateAudioTimeout()
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        updateAudioTimeout()
+        scheduleHistory()
+    }
+
+    private fun updateAudioTimeout() {
+        handler.removeCallbacks(audioTimeout)
+        // Do not charge buffering or paused time against the audio startup grace period.
+        if (!switching && !awaitingFrame && !audioStarted && player?.isPlaying == true) {
+            if (prefs.getBoolean("audioCheck", true)) {
+                handler.postDelayed(audioTimeout, prefs.getInt("audioWait", 10) * 1000L)
+            }
+        }
+    }
+
+    private fun confirmPlayback() {
+        if (confirmed || awaitingFrame || !audioStarted) return
+        confirmed = true
+        handler.removeCallbacks(audioTimeout)
+        val channel = channels[current]
+        val key = "source:${channel.id}"
+        val edit = prefs.edit().putString("channel", channel.id)
+        cooldown.remove(channel.urls[sourceIndex])
+        scheduleHistory()
+        if (channel.urls.size > 1 && prefs.getBoolean("remember", true)) {
+            val id = sourceId(channel.urls[sourceIndex])
+            if (prefs.getString(key, null) != id) edit.putString(key, id)
+        }
+        edit.apply()
+        tried = 0
+        retries = 0
+        if (message.isNotEmpty()) {
+            message = ""
+            showInfo()
+        }
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (current != target || switching || player == null) return
+        when (playbackState) {
+            Player.STATE_ENDED -> failSource()
+            Player.STATE_BUFFERING -> if (!awaitingFrame) {
+                handler.removeCallbacks(watchdog)
+                handler.postDelayed(watchdog, 12000)
+            }
+            Player.STATE_READY -> if (!awaitingFrame) handler.removeCallbacks(watchdog)
+        }
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        if (current != target || switching) return
+        Log.w("NuvioLive", "Channel ${store.numbers[current]}, source ${sourceIndex + 1}: ${error.errorCodeName}")
+        if (!tryingOtherFormat && error.errorCode in 3001..3004) {
+            tryingOtherFormat = true
+            switching = true
+            handler.removeCallbacks(audioTimeout)
+            handler.removeCallbacks(watchdog)
+            handler.post(tune)
+        } else failSource()
+    }
+
+    private fun failSource() {
+        if (current != target || switching) return
+        switching = true
+        handler.removeCallbacks(audioTimeout)
+        handler.removeCallbacks(tune)
+        handler.removeCallbacks(watchdog)
+        tryingOtherFormat = false
+        player?.stop()
+        cancelHistory()
+        val urls = channels[current].urls
+        val now = SystemClock.elapsedRealtime()
+        val auto = prefs.getBoolean("auto", true)
+        val cool = prefs.getBoolean("cool", true)
+        if (cool) {
+            cooldown.entries.removeAll { it.value <= now }
+            cooldown[urls[sourceIndex]] = now + prefs.getInt("coolMinutes", 15) * 60000L
+        }
+        tried = tried or (1 shl sourceIndex)
+        val next = if (auto) (1 until urls.size).map { (sourceIndex + it) % urls.size }.firstOrNull {
+            (tried and (1 shl it)) == 0 && (!cool || retries > 0 || (cooldown[urls[it]] ?: 0L) <= now)
+        } else null
+        if (next != null) {
+            sourceIndex = next
+            message = "Alternatif yayın açılıyor…"
+            handler.postDelayed(tune, 150)
+        } else if (retries == 0) {
+            retries = 1
+            tried = 0
+            if (auto) sourceIndex = (sourceIndex + 1) % urls.size
+            message = "Yeniden bağlanılıyor…"
+            handler.postDelayed(tune, 1200)
+        } else {
+            exhausted = true
+            message = "Yayın açılamadı   ·   → Tekrar dene   ·   OK Kanallar"
+        }
+        showInfo()
+    }
+
+    private fun notifyUser(text: String) {
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private val recordHistory = Runnable {
+        if (confirmed && !switching && current == target && player?.isPlaying == true) {
+            store.record(channels[current].id)
+        }
+    }
+
+    private fun cancelHistory() {
+        handler.removeCallbacks(recordHistory)
+    }
+
+    private fun scheduleHistory() {
+        cancelHistory()
+        if (!confirmed || switching || player?.isPlaying != true || !prefs.getBoolean("history", true)) return
+        handler.postDelayed(recordHistory, prefs.getInt("historyTime", 15) * 1000L)
+    }
+
+    private fun recent() {
+        if (!prefs.getBoolean("history", true)) return notifyUser("İzleme geçmişi kapalı")
+        val indices = prefs.ids("recent").mapNotNull { id ->
+            channels.indexOfFirst { it.id == id }.takeIf { it >= 0 && it != target }
+        }.take(prefs.getInt("limit", 10))
+        if (indices.isEmpty()) return notifyUser("Henüz başka kanal izlenmedi")
+        settings.menu("Son izlenenler", indices.size, horizontal = true, label = {
+            val index = indices[it]
+            "${store.numbers[index]}\n${channels[index].name}"
+        }) { select(indices[it], 0) }
+    }
+
+    private var sleepUntil = 0L
+    private val warnSleep = Runnable { notifyUser("Canlı TV 1 dakika sonra kapanacak") }
+    private val endSleep = Runnable {
+        if (sleepUntil > 0) {
+            releasePlayback()
+            finishAffinity()
+        }
+    }
+
+    private fun scheduleSleep() {
+        handler.removeCallbacks(warnSleep)
+        handler.removeCallbacks(endSleep)
+        if (sleepUntil == 0L) return
+        val left = sleepUntil - SystemClock.elapsedRealtime()
+        if (left > 60000) handler.postDelayed(warnSleep, left - 60000)
+        handler.postDelayed(endSleep, left.coerceAtLeast(0L))
+    }
+
+    private fun sleepMenu() {
+        val options = listOf(0, 15, 30, 45, 60, 90, 120)
+        val left = (sleepUntil - SystemClock.elapsedRealtime() + 59999) / 60000
+        val title = "Canlı TV uyku süresi" + if (left > 0) "   ·   $left dk kaldı" else ""
+        settings.menu(title, options.size, label = { if (it == 0) "Kapalı" else "${options[it]} dakika" }) {
+            sleepUntil = if (it == 0) 0 else SystemClock.elapsedRealtime() + options[it] * 60000L
+            scheduleSleep()
+            notifyUser(if (it == 0) "Zamanlayıcı kapalı" else "${options[it]} dakika sonra kapanacak")
+        }
+    }
+
+    private fun technical() {
+        val exo = player ?: return
+        val v = exo.videoFormat
+        val a = exo.audioFormat
+        val channel = channels[target]
+        val data = listOf(
+            "Görüntü    ${v?.width ?: "—"} × ${v?.height ?: "—"}    ${v?.frameRate?.takeIf { it > 0 } ?: "—"} FPS",
+            "Video    ${v?.sampleMimeType ?: "—"}",
+            "Ses    ${a?.sampleMimeType ?: "—"}",
+            "Ses çözücü    $decoder",
+            "Kaynak    ${sourceIndex+1}/${channel.urls.size}",
+            "İlk görüntü    " + if (firstFrameMs > 0) "$firstFrameMs ms" else "Bekleniyor",
+            if (confirmed) "Ses ve görüntü başladı" else "Yayın henüz doğrulanmadı"
+        )
+        settings.menu(name(target), data.size, label = { data[it] }) {}
+    }
+
+    private fun action(code: Int) {
+        closePanel()
+        when (code) {
+            0 -> recent()
+            1 -> technical()
+            2 -> openPanel(true)
+            3 -> openPanel(false)
+            4 -> {
+                cursor = target
+                if (channels[target].urls.size > 1) cycleSource() else notifyUser("Tek kaynak")
+            }
+            5 -> sleepMenu()
+            6 -> select(previous, 0)
+            7 -> showSectionMenu(Section.LIVE)
+            8 -> settings.show()
+        }
+    }
+
+    private fun toolsMenu() {
+        val codes = listOf(2, 3, 0, 1, 4, 5, 7, 8)
+        settings.menu("Canlı TV", codes.size, label = { LiveSettings.actions[codes[it]] }) { action(codes[it]) }
+    }
+
+    private fun favorite(i: Int) = channels[i].id in store.favorites
+
+    private fun toggleStar() {
+        val id = channels[cursor].id
+        val added = store.favorites.add(id)
+        if (!added) store.favorites.remove(id)
+        prefs.edit().putStringSet("stars", store.favorites.toSet()).apply()
+        notifyUser(if (added) "Favorilere eklendi" else "Favorilerden çıkarıldı")
+        if (starred) starIndices = channels.indices.filter { favorite(it) }
+        if (starred && !added) {
+            cursor = step(cursor, 1, true)
+            if (!favorite(cursor)) starred = false
+        }
+        drawPanel()
+    }
+
+    private fun step(index: Int, delta: Int, onlyStars: Boolean): Int {
+        var next = Math.floorMod(index + delta, channels.size)
+        if (!onlyStars || store.favorites.isEmpty()) return next
+        repeat(channels.size) {
+            if (favorite(next)) return next
+            next = Math.floorMod(next + delta, channels.size)
+        }
+        return next
+    }
+
+    private fun openPanel(stars: Boolean) {
+        starred = stars
+        if (stars) starIndices = channels.indices.filter { favorite(it) }
+        cursor = target
+        if (stars && !favorite(cursor)) {
+            cursor = step(cursor, 1, true)
+            if (!favorite(cursor)) {
+                starred = false
+                notifyUser("Favori eklemek için listede OK tuşunu basılı tut")
+            }
+        }
+        drawPanel()
+    }
+
+    private var held = false
+    private var pressing = false
+    private val longOk = Runnable {
+        if (pressing) {
+            held = true
+            if (panel.isShown) toggleStar() else toolsMenu()
+        }
+    }
+
+    private fun showInfo() {
+        handler.removeCallbacks(hide)
+        if (panel.isShown) return drawPanel()
+        info.visibility = View.VISIBLE
+        title.text = digits.ifEmpty { name(target) }
+        status.text = when {
+            digits.isNotEmpty() -> "Kanal numarası    01 – ${store.ordered.size}"
+            current != target -> "Kanal değiştiriliyor…"
+            message.isNotEmpty() -> message
+            else -> "●  CANLI      ↑ ↓  Kanal değiştir      OK  Kanallar      Uzun OK  Menü"
+        }
+        if (digits.isEmpty() && current == target && (message.isEmpty() ||
+                (!awaitingFrame && !switching))) {
+            handler.postDelayed(hide, prefs.getInt("infoTime", 3) * 1000L)
+        }
+    }
+
+    private fun drawPanel() {
+        info.visibility = View.GONE
+        panel.visibility = View.VISIBLE
+        val count = channels[cursor].urls.size
+        val active = cursor == target
+        val position = if (active) sourceIndex else preferredSource(cursor)
+        sourceHint.text = when {
+            active && exhausted -> "Açılamadı   ·   OK Tekrar dene"
+            count == 1 -> "Tek kaynak"
+            else -> "Kaynak ${position + 1}/$count    →  Değiştir"
+        }
+        heading.text = if (starred) "MamiTV    /    FAVORİLER" else "MamiTV    /    CANLI TV"
+        val subset = if (starred) starIndices else null
+        val size = subset?.size ?: channels.size
+        val first = ((subset?.indexOf(cursor) ?: cursor) - 3).coerceIn(0, (size - rows.size).coerceAtLeast(0))
+        rows.forEachIndexed { offset, row ->
+            row.visibility = if (first + offset < size) View.VISIBLE else View.GONE
+            if (row.visibility == View.GONE) return@forEachIndexed
+            val i = subset?.get(first + offset) ?: (first + offset)
+            row.text = (if (favorite(i)) "★  " else "") + name(i) + if (i == current) "   ●" else ""
+            row.background = if (i == cursor) card(palette.focus).apply { setStroke(dp(2), palette.ring) } else null
+        }
+    }
+
+    private fun closePanel() {
+        panel.visibility = View.GONE
+        showInfo()
+    }
+
+    private fun select(index: Int, delay: Long, manualSource: Int? = null) {
+        handler.removeCallbacks(commitNumber)
+        handler.removeCallbacks(tune)
+        handler.removeCallbacks(watchdog)
+        switching = true
+        handler.removeCallbacks(audioTimeout)
+        tryingOtherFormat = false
+        digits = ""
+        retries = 0
+        exhausted = false
+        tried = 0
+        cancelHistory()
+        target = Math.floorMod(index, channels.size)
+        sourceIndex = manualSource ?: initialSource(target)
+        if (manualSource == null || !panel.isShown) closePanel() else drawPanel()
+        // Collapse repeated presses into one source change without delaying the overlay.
+        handler.postDelayed(tune, delay)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (channels.isEmpty()) return super.dispatchKeyEvent(event)
+        val key = event.keyCode
+        val ok = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER ||
+            key == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (ok && event.action == KeyEvent.ACTION_UP && pressing) {
+            pressing = false
+            handler.removeCallbacks(longOk)
+            if (!held && !event.isCanceled) {
+                when {
+                    !panel.isShown -> openPanel(false)
+                    cursor == target && !exhausted -> closePanel()
+                    else -> select(cursor, 0)
+                }
+            }
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        val up = key == KeyEvent.KEYCODE_DPAD_UP
+        val down = key == KeyEvent.KEYCODE_DPAD_DOWN
+        if (event.repeatCount > 0 && !up && !down && key != KeyEvent.KEYCODE_CHANNEL_UP &&
+            key != KeyEvent.KEYCODE_CHANNEL_DOWN) return true
+        if (!ok && pressing) {
+            pressing = false
+            handler.removeCallbacks(longOk)
+        }
+        val digit = when (key) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> key - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> key - KeyEvent.KEYCODE_NUMPAD_0
+            else -> null
+        }
+        if (digit != null) {
+            if (event.repeatCount == 0) {
+                handler.removeCallbacks(commitNumber)
+                if (digits.length >= 3) digits = ""
+                digits += digit.toString()
+                closePanel()
+                handler.postDelayed(commitNumber, prefs.getInt("digits", 1200).toLong())
+            }
+            return true
+        }
+        if (digits.isNotEmpty() && ok) {
+            handler.removeCallbacks(commitNumber)
+            commitNumber.run()
+            return true
+        }
+        if (digits.isNotEmpty()) {
+            handler.removeCallbacks(commitNumber)
+            digits = ""
+            showInfo()
+            if (key == KeyEvent.KEYCODE_BACK) return true
+        }
+        if (panel.isShown && (up || down)) {
+            cursor = step(cursor, if (up) -1 else 1, starred)
+            drawPanel()
+            return true
+        }
+        when {
+            up || down || key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                val delta = if (up || key == KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
+                val next = step(target, delta, prefs.getBoolean("favoritesOnly", false))
+                if (next != target) select(next, 140) else showInfo()
+            }
+            ok -> {
+                pressing = true
+                held = false
+                handler.postDelayed(longOk, 550)
+            }
+            key == KeyEvent.KEYCODE_MENU -> toolsMenu()
+            panel.isShown && key == KeyEvent.KEYCODE_DPAD_LEFT -> closePanel()
+            panel.isShown && key == KeyEvent.KEYCODE_DPAD_RIGHT -> cycleSource()
+            exhausted && key == KeyEvent.KEYCODE_DPAD_RIGHT -> select(target, 0)
+            else -> {
+                val default = LiveSettings.shortcuts[key] ?: return super.dispatchKeyEvent(event)
+                action(prefs.getInt("key$key", default))
+            }
+        }
+        return true
+    }
+}

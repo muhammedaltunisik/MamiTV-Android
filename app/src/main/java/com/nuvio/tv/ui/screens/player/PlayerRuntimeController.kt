@@ -521,7 +521,6 @@ class PlayerRuntimeController(
     internal var streamFallbackStartPaused: Boolean = false
     internal var streamFallbackError: String? = null
     internal var sourceBadgeJob: Job? = null
-    internal var sourceFilterFullList: List<com.nuvio.tv.domain.model.Stream> = emptyList()
     internal var sourceBadgedAddonNames: Set<String> = emptySet()
     internal var sourceStreamsScope: kotlinx.coroutines.CoroutineScope? = null
     internal var episodeStreamsScope: kotlinx.coroutines.CoroutineScope? = null
@@ -935,6 +934,8 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        sourceBadgeJob?.cancel()
+        episodeBadgeJob?.cancel()
         playerSession.close()
         stopServerPlayback()
         cancelStreamFallback()

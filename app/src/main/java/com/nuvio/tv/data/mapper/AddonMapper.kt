@@ -12,6 +12,12 @@ import com.nuvio.tv.domain.model.CatalogDescriptor
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.StremioAddonsConfig
 
+private val filmCatalogs = setOf(
+    "grp-popular-movie", "grp-popular-series", "grp-latest-movie", "grp-latest-series",
+    "grp-yerli-movie", "grp-yerli-series", "grp-yesilcam",
+    "bigbull-search-movie", "bigbull-search-series"
+)
+
 fun AddonManifestDto.toDomain(baseUrl: String): Addon {
     val manifestTypes = types.map { it.trim() }.filter { it.isNotEmpty() }
     return Addon(
@@ -22,7 +28,23 @@ fun AddonManifestDto.toDomain(baseUrl: String): Addon {
         logo = logo,
         background = background,
         baseUrl = baseUrl,
-        catalogs = catalogs.map { it.toDomain() },
+        catalogs = catalogs.asSequence()
+            .filter { id != "org.bigbull.trcatalog" || it.id in filmCatalogs }
+            .map { descriptor ->
+                val item = descriptor.toDomain()
+                if (id != "org.bigbull.trcatalog") item else item.copy(name = when (item.id) {
+                    "grp-popular-movie" -> "Popüler filmler"
+                    "grp-popular-series" -> "Popüler diziler"
+                    "grp-latest-movie" -> "Yeni filmler"
+                    "grp-latest-series" -> "Yeni diziler"
+                    "grp-yerli-movie" -> "Yerli filmler"
+                    "grp-yerli-series" -> "Yerli diziler"
+                    "grp-yesilcam" -> "Yeşilçam"
+                    "bigbull-search-movie" -> "Filmler"
+                    "bigbull-search-series" -> "Diziler"
+                    else -> item.name
+                })
+            }.toList(),
         types = manifestTypes.map { ContentType.fromString(it) },
         rawTypes = manifestTypes,
         resources = parseResources(resources, manifestTypes),

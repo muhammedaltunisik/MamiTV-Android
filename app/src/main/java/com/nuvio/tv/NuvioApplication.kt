@@ -116,6 +116,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
         // Before super.onCreate(): Hilt creates injected services there, and the budget is read once.
+        com.nuvio.tv.core.plugin.TvBudget.configure(this)
         MemoryBudget.init(this)
         super.onCreate()
         registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
@@ -139,7 +140,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         // SharedPreferences reads are fast (cached in memory after first access).
         val tag = getSharedPreferences("app_locale", Context.MODE_PRIVATE)
             .getString("locale_tag", null)
-        LocaleCache.localeTag = tag ?: ""
+        LocaleCache.localeTag = tag ?: "tr"
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -217,7 +218,10 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                 // such a TV the cache takes its share from that heap too.
                 val budgetHeapBytes = MemoryBudget.heapMb * 1024L * 1024L
                 val builder = MemoryCache.Builder()
-                if (budgetHeapBytes < Runtime.getRuntime().maxMemory()) {
+                if (com.nuvio.tv.core.plugin.TvBudget.compact) {
+                    val limitMb = if (com.nuvio.tv.core.plugin.TvBudget.low) 12 else 24
+                    builder.maxSizeBytes(minOf(limitMb * 1048576L, budgetHeapBytes / 8))
+                } else if (budgetHeapBytes < Runtime.getRuntime().maxMemory()) {
                     builder.maxSizeBytes((budgetHeapBytes * cachePercent).toLong())
                 } else {
                     builder.maxSizePercent(context, cachePercent)
@@ -234,7 +238,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .precision(coil3.size.Precision.INEXACT)
             .allowHardware(false)
             .allowRgb565(imagePerformancePreferences.rgb565Enabled)
-            .bitmapFactoryMaxParallelism(4)
+            .bitmapFactoryMaxParallelism(com.nuvio.tv.core.plugin.TvBudget.bitmapWorkers)
             .build()
     }
 }

@@ -65,8 +65,7 @@ class AppIconManager @Inject constructor(
             packageManager.getComponentEnabledSetting(component(className)) ==
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         }
-        if (explicitlyEnabled != null) return explicitlyEnabled.key
-        return AppIconOption.ORIGINAL
+        return explicitlyEnabled?.key ?: AppIconOption.ORIGINAL
     }
 
     private fun restoreDefaultIfNeeded() {

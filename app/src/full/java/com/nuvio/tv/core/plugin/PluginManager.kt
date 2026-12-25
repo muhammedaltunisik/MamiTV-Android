@@ -52,10 +52,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "PluginManager"
-// Scrapers are network-bound, not CPU-bound. Running more concurrently lets slow
-// providers overlap with fast ones instead of batching in groups of 5. OkHttp's
-// dispatcher + the providers' own internal parallelism stay the real bottleneck.
-private const val MAX_CONCURRENT_SCRAPERS = 10
+// Limit simultaneous JS heaps and HTTP workloads on low-memory TVs.
+private const val MAX_CONCURRENT_SCRAPERS = 2
 private const val MAX_RESULT_ITEMS = 150
 private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // Outer safety-net timeout for scrapers. The runner now internally caps loadLinks
@@ -215,7 +213,7 @@ class PluginManager @Inject constructor(
     private val inFlightScrapers = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<LocalScraperResult>>>()
     
     // Semaphore to limit concurrent scrapers
-    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_SCRAPERS)
+    private val scraperSemaphore = providerSlots
 
     
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -304,9 +302,16 @@ class PluginManager @Inject constructor(
     // Combined flow of enabled scrapers
     val enabledScrapers: Flow<List<ScraperInfo>> = combine(
         scrapers,
-        pluginsEnabled
-    ) { scraperList, enabled ->
-        if (enabled) scraperList.filter { it.enabled } else emptyList()
+        pluginsEnabled,
+        ProviderFeed.entries
+    ) { scraperList, enabled, managed ->
+        when {
+            !enabled -> emptyList()
+            managed != null -> (managed + scraperList.filter { it.enabled })
+                .distinctBy { it.id.substringAfterLast(':').lowercase() }
+            scraperList.isEmpty() -> TurkishProviders.providers.keys.toList()
+            else -> scraperList.filter { it.enabled }
+        }
     }
     
     /**
@@ -796,31 +801,13 @@ class PluginManager @Inject constructor(
         
         Log.d(TAG, "Executing ${enabledScraperList.size} scrapers for $mediaType:$tmdbId")
 
-        // Preload all extractors from EXTERNAL_DEX repos before any scraper runs
-        val dexScraperIds = enabledScraperList
-            .filter { it.type == RepositoryType.EXTERNAL_DEX }
-            .map { it.id }
-        if (dexScraperIds.isNotEmpty()) {
-            // Also load ALL dex scrapers from the same repos (not just enabled ones)
-            // since extractors can live in any .cs3 file
-            val allDexIds = scrapers.first()
-                .filter { it.type == RepositoryType.EXTERNAL_DEX }
-                .map { it.id }
-            withContext(Dispatchers.IO) {
-                externalExtensionLoader.ensureExtractorsLoaded(allDexIds)
+        val results = java.util.Collections.synchronizedList(mutableListOf<LocalScraperResult>())
+        coroutineScope {
+            launchPluginScrapers(false, enabledScraperList, tmdbId, mediaType, season, episode) { _, links ->
+                results.addAll(links)
             }
         }
-
-        val results = enabledScraperList.mapIndexed { index, scraper ->
-            async(scraperOrchestrationDispatcher) {
-                if (index > 0) {
-                    kotlinx.coroutines.delay(index * 60L)
-                }
-                executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
-            }
-        }.awaitAll()
-        
-        results.flatten()
+        results
             .distinctBy { it.url }
             .take(MAX_RESULT_ITEMS)
     }
@@ -835,7 +822,8 @@ class PluginManager @Inject constructor(
         season: Int? = null,
         episode: Int? = null,
         priorityBingeGroup: String? = null,
-        preferredPluginOnly: Boolean = false
+        preferredPluginOnly: Boolean = false,
+        scanRemaining: Boolean = false
     ): Flow<Pair<ScraperInfo, List<LocalScraperResult>>> = channelFlow {
         val enabledList = enabledScrapers.first().filter { it.supportsType(mediaType) }
         
@@ -853,7 +841,6 @@ class PluginManager @Inject constructor(
         val preferred = plan.preferred
         if (preferred != null) {
             Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")
-            preloadDexExtractors(listOf(preferred))
             val results = try {
                 executeScraperWithSingleFlight(preferred, tmdbId, mediaType, season, episode)
             } catch (error: CancellationException) {
@@ -872,9 +859,10 @@ class PluginManager @Inject constructor(
             Log.d(TAG, "Streaming execution of ${plan.others.size} scrapers for $mediaType:$tmdbId")
         }
 
-        preloadDexExtractors(plan.others)
+        val candidates = plan.others
         launchPluginScrapers(
-            scrapers = plan.others,
+            scrapers = candidates,
+            scanRemaining = scanRemaining,
             tmdbId = tmdbId,
             mediaType = mediaType,
             season = season,
@@ -884,18 +872,8 @@ class PluginManager @Inject constructor(
         }
     }
 
-    private suspend fun preloadDexExtractors(scrapers: List<ScraperInfo>) {
-        if (scrapers.none { it.type == RepositoryType.EXTERNAL_DEX }) return
-        val allDexIds = this.scrapers.first()
-            .filter { it.type == RepositoryType.EXTERNAL_DEX }
-            .map { it.id }
-        if (allDexIds.isEmpty()) return
-        withContext(Dispatchers.IO) {
-            externalExtensionLoader.ensureExtractorsLoaded(allDexIds)
-        }
-    }
-
     private fun CoroutineScope.launchPluginScrapers(
+        scanRemaining: Boolean,
         scrapers: List<ScraperInfo>,
         tmdbId: String,
         mediaType: String,
@@ -903,23 +881,29 @@ class PluginManager @Inject constructor(
         episode: Int?,
         onResult: suspend (ScraperInfo, List<LocalScraperResult>) -> Unit
     ) {
-        scrapers.forEachIndexed { index, scraper ->
+        val queue = java.util.concurrent.ConcurrentLinkedQueue(scrapers)
+        val matches = java.util.concurrent.atomic.AtomicInteger()
+        repeat(minOf(TvBudget.providerLimit, scrapers.size)) {
             launch(scraperOrchestrationDispatcher) {
-                if (index > 0) {
-                    kotlinx.coroutines.delay(index * 60L)
-                }
-                try {
-                    val results = executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
-                    if (results.isNotEmpty()) onResult(scraper, results)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Scraper ${scraper.name} failed in streaming: ${e.message}")
+                while (scanRemaining || matches.get() < 3) {
+                    val scraper = queue.poll() ?: break
+                    try {
+                        val links = executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
+                            .distinctBy { it.url }.take(if (TvBudget.compact) 20 else 40)
+                        if (links.isNotEmpty()) {
+                            matches.incrementAndGet()
+                            onResult(scraper, links)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Provider failed: "+scraper.name, e)
+                    }
                 }
             }
         }
     }
-    
+
     /**
      * Execute a single scraper with single-flight deduplication
      */
@@ -944,13 +928,22 @@ class PluginManager @Inject constructor(
         
         // Create new deferred
         return coroutineScope {
-            val deferred = async {
+            val deferred = async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
                 scraperSemaphore.withPermit {
+                    if (scraper.type == RepositoryType.EXTERNAL_DEX) {
+                        withContext(Dispatchers.IO) {
+                            externalExtensionLoader.ensureExtractorsLoaded(listOf(scraper.id))
+                        }
+                    }
                     executeScraper(scraper, tmdbId, mediaType, season, episode)
                 }
             }
             
-            inFlightScrapers[cacheKey] = deferred
+            val other = inFlightScrapers.putIfAbsent(cacheKey, deferred)
+            if (other != null) {
+                deferred.cancel()
+                return@coroutineScope other.await()
+            }
             
             try {
                 deferred.await()
@@ -958,7 +951,7 @@ class PluginManager @Inject constructor(
                 Log.e(TAG, "Scraper ${scraper.name} failed: ${e.message}")
                 emptyList()
             } finally {
-                inFlightScrapers.remove(cacheKey)
+                inFlightScrapers.remove(cacheKey, deferred)
             }
         }
     }
@@ -979,6 +972,36 @@ class PluginManager @Inject constructor(
         }
     }
 
+    private val providerClient by lazy {
+        httpClient.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+    }
+
+    private suspend fun loadCode(scraper: ScraperInfo): String? = withContext(Dispatchers.IO) {
+        val cached = dataStore.getScraperCode(scraper.id)
+        val expected = if (scraper.repositoryId == ProviderFeed.ID) scraper.filename.substringAfter('#')
+            else TurkishProviders.providers[scraper] ?: return@withContext cached
+        if (cached != null && sha256Hex(cached) == expected) return@withContext cached
+        val request = Request.Builder().url(scraper.filename).build()
+        providerClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@withContext null
+            val body = response.body ?: return@withContext null
+            if (body.contentLength() > MAX_RESPONSE_SIZE) return@withContext null
+            if (body.source().request(MAX_RESPONSE_SIZE + 1)) return@withContext null
+            val code = body.string()
+            if (sha256Hex(code) != expected) return@withContext null
+            dataStore.saveScraperCode(scraper.id, code)
+            code
+        }
+    }
+
+    private val failures = ConcurrentHashMap<String, Pair<Int, Long>>()
+
+    @Synchronized
+    private fun noteFailure(id: String) {
+        val count = (failures[id]?.first ?: 0) + 1
+        failures[id] = count to android.os.SystemClock.elapsedRealtime()
+    }
+
     private suspend fun executeJsScraper(
         scraper: ScraperInfo,
         tmdbId: String,
@@ -987,24 +1010,14 @@ class PluginManager @Inject constructor(
         episode: Int?
     ): List<LocalScraperResult> {
         return try {
-            val code = dataStore.getScraperCode(scraper.id)
+            val health = failures[scraper.id]
+            if (health != null && health.first >= 3 &&
+                android.os.SystemClock.elapsedRealtime() - health.second < 300_000L) return emptyList()
+            val code = loadCode(scraper)
             if (code.isNullOrBlank()) {
+                noteFailure(scraper.id)
                 Log.w(TAG, "No code found for scraper: ${scraper.name}")
                 return emptyList()
-            }
-
-            // Debug: confirm which exact JS code is running on-device.
-            try {
-                val sha = sha256Hex(code)
-                val bytes = code.toByteArray(Charsets.UTF_8).size
-                val hasHrefliLogs = code.contains("[UHDMovies][Hrefli]", ignoreCase = false) ||
-                    code.contains("[Hrefli]", ignoreCase = false)
-                Log.d(
-                    TAG,
-                    "Scraper code loaded: ${scraper.name}(${scraper.id}) bytes=$bytes sha256=${sha.take(12)} hrefliLogs=$hasHrefliLogs"
-                )
-            } catch (_: Exception) {
-                // ignore
             }
 
             val settings = dataStore.getScraperSettings(scraper.id)
@@ -1027,14 +1040,18 @@ class PluginManager @Inject constructor(
             }
 
             if (results == null) {
+                noteFailure(scraper.id)
                 Log.w(TAG, "Scraper ${scraper.name} timed out after ${SCRAPER_TIMEOUT_MS}ms")
                 return emptyList()
             }
 
+            failures.remove(scraper.id)
             Log.d(TAG, "Scraper ${scraper.name} returned ${results.size} results")
             results.map { it.copy(provider = scraper.name) }
 
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            noteFailure(scraper.id)
             Log.e(TAG, "Failed to execute scraper ${scraper.name}: ${e.message}", e)
             emptyList()
         }
@@ -1087,13 +1104,9 @@ class PluginManager @Inject constructor(
         val testMediaType = if (scraper.supportsType("movie")) "movie" else "series"
         diagnostics.addStep("Test: TMDB $testTmdbId ($testMediaType)")
 
-        // Preload extractors from ALL .cs3 files in the same repo(s)
         if (scraper.type == RepositoryType.EXTERNAL_DEX) {
-            val allDexIds = dataStore.scrapers.first()
-                .filter { it.type == RepositoryType.EXTERNAL_DEX }
-                .map { it.id }
             withContext(Dispatchers.IO) {
-                externalExtensionLoader.ensureExtractorsLoaded(allDexIds, diagnostics)
+                externalExtensionLoader.ensureExtractorsLoaded(listOf(scraper.id), diagnostics)
             }
         }
 
@@ -1327,7 +1340,7 @@ class PluginManager @Inject constructor(
     }
 
     companion object {
-        private const val MAX_PARALLEL_DOWNLOADS = 10
+        private const val MAX_PARALLEL_DOWNLOADS = 2
         private const val STARTUP_REFRESH_MIN_AGE_MS = 6 * 60 * 60 * 1000L
     }
 }

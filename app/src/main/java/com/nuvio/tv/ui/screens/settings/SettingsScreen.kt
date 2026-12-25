@@ -214,8 +214,8 @@ fun SettingsScreen(
         visibleSettingsCategories(
             isPrimaryProfile = isPrimaryProfileActive,
             isEssentialMode = isEssentialMode,
-            isDebugBuild = BuildConfig.IS_DEBUG_BUILD,
-            isWatchPartyAvailable = isWatchPartyAvailable
+            isDebugBuild = false,
+            isWatchPartyAvailable = false
         )
     }
     val visibleSections = visibleCategories.map { category -> settingsSectionSpec(category) }
