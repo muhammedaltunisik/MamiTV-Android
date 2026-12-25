@@ -210,6 +210,75 @@ internal object ProviderFeed {
     fun channels(context: Context): List<Channel>? =
         prefs(context).getString("channels", null)?.let { runCatching { parseChannels(it) }.getOrNull() }
 
+    fun guideFile(context: Context): java.io.File? {
+        val repo = prefs(context).getString("repo", DEFAULT).orEmpty()
+        if (repo.isBlank()) return null
+        val id = java.util.UUID.nameUUIDFromBytes(repo.toByteArray())
+        return java.io.File(context.cacheDir, "guide-$id.zip")
+    }
+
+    @Synchronized
+    fun refreshGuide(context: Context): Boolean {
+        val store = prefs(context)
+        val repo = store.getString("repo", DEFAULT).orEmpty()
+        val file = guideFile(context) ?: return false
+        if (System.currentTimeMillis() - file.lastModified() in 0L..21600000L) return false
+        val tmp = java.io.File.createTempFile("epg", ".part", context.cacheDir)
+        try {
+            val conn = URL("https://api.github.com/repos/$repo/contents/guide.zip?ref=main")
+                .openConnection() as HttpsURLConnection
+            try {
+                conn.setRequestProperty("Accept", "application/vnd.github.raw+json")
+                store.getString("token", null)?.let { conn.setRequestProperty("Authorization", "Bearer ${reveal(it)}") }
+                conn.connectTimeout = 5000
+                conn.readTimeout = 10000
+                conn.instanceFollowRedirects = false
+                require(conn.responseCode == 200)
+                conn.inputStream.use { input ->
+                    tmp.outputStream().use { out ->
+                        val buffer = ByteArray(16384)
+                        var size = 0
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            size += n
+                            require(size <= 2000000)
+                            out.write(buffer, 0, n)
+                        }
+                    }
+                }
+            } finally { conn.disconnect() }
+            java.util.zip.ZipFile(tmp).use { zip ->
+                require(zip.size() in 2..2000)
+                val marker = requireNotNull(zip.getEntry("version"))
+                require(marker.size == 1L && zip.getInputStream(marker).use { it.read() } == 49)
+                var total = 0L
+                val buffer = ByteArray(8192)
+                var schedules = 0
+                for (entry in zip.entries()) {
+                    require(entry.size in 0L..131072L)
+                    total += entry.size
+                    require(total <= 12000000L)
+                    if (entry.name.endsWith(".json")) schedules++
+                    val crc = java.util.zip.CRC32()
+                    zip.getInputStream(entry).use { stream ->
+                        var decoded = 0L
+                        while (true) {
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            decoded += n
+                            require(decoded <= entry.size)
+                            crc.update(buffer, 0, n)
+                        }
+                        require(decoded == entry.size && crc.value == entry.crc)
+                    }
+                }
+                require(schedules > 0)
+            }
+            return file == guideFile(context) && tmp.renameTo(file)
+        } finally { tmp.delete() }
+    }
+
     fun refresh(context: Context, live: Boolean = false) {
         val file = if (live) "channels.json" else "providers.json"
         val cache = if (live) "channels" else "good"

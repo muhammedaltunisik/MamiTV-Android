@@ -1,5 +1,6 @@
 package com.nuvio.tv.launcher
 
+import com.nuvio.tv.ui.screens.settings.iconResource
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
@@ -24,10 +25,17 @@ private fun Context.label(text: String, size: Float, bold: Boolean = false) = Te
     typeface = Typeface.create(if (bold) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
     gravity = Gravity.CENTER
 }
-private fun Context.logo() = ImageView(this).apply {
-    setImageResource(SectionColors.read(context).logo)
-    contentDescription = "MamiTV"
-    scaleType = ImageView.ScaleType.FIT_CENTER
+private fun Context.logo() = LinearLayout(this).apply {
+    gravity = Gravity.CENTER
+    addView(ImageView(context).apply {
+        setImageResource(context.selectedTvIcon().iconResource)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }, context.dp(38), context.dp(38))
+    addView(ImageView(context).apply {
+        setImageResource(SectionColors.read(context).logo)
+        contentDescription = "MamiTV"
+        scaleType = ImageView.ScaleType.FIT_CENTER
+    }, LinearLayout.LayoutParams(0, context.dp(38), 1f))
 }
 
 enum class Section(val title: String, val screen: Class<out Activity>) {
@@ -159,7 +167,7 @@ fun Activity.showSectionMenu(active: Section) {
         gravity = Gravity.CENTER
         setPadding(dp(22), 0, dp(22), 0)
         setBackgroundColor(palette.panel)
-        addView(logo(), dp(115), dp(80))
+        addView(logo(), dp(164), dp(80))
     }
     val items = Section.entries.map { section ->
         label(section.title + if (section == active) "    •" else "", 18f, true).apply {

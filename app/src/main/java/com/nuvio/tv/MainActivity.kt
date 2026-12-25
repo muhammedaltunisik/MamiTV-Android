@@ -2783,6 +2783,7 @@ private fun TvTopNavigation(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            com.nuvio.tv.ui.components.SelectedTvIcon(Modifier.width(30.dp).height(30.dp))
             Image(painterResource(wordmark), null,
                 Modifier.width(76.dp).height(28.dp).padding(end = 14.dp))
             tabs.forEachIndexed { i, tab ->

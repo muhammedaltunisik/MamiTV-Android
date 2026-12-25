@@ -74,6 +74,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     private val settings by lazy {
         LiveSettings(this) { key ->
             when (key) {
+                "epg", "logos" -> { startGuide(); showInfo() }
                 "order", "decoder" -> notifyUser("Canlı TV tekrar açıldığında uygulanacak")
                 "cool", "coolMinutes", "source" -> cooldown.clear()
                 "audioCheck", "audioWait" -> updateAudioTimeout()
@@ -182,6 +183,15 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         title = label(24f).apply { setTypeface(typeface, 1) }
         status = label(14f, palette.muted)
         info.addView(title)
+        program = label(17f)
+        following = label(14f, palette.muted)
+        progress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(palette.ring)
+        }
+        info.addView(program)
+        info.addView(progress, -1, dp(9))
+        info.addView(following)
         info.addView(status)
         root.addView(info, FrameLayout.LayoutParams(dp(490), -2, Gravity.BOTTOM or Gravity.START).apply {
             setMargins(dp(32), 0, 0, dp(26))
@@ -190,9 +200,12 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         heading = label(16f, palette.ring)
         panel.addView(heading, -1, dp(40))
         rows = List(minOf(7, channels.size)) {
-            label(17f).apply {
+            label(15f).apply {
+                setSingleLine(false)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(12), 0, 0, 0)
-                panel.addView(this, -1, dp(43))
+                panel.addView(this, -1, dp(48))
             }
         }
         sourceHint = label(14f, palette.ring)
@@ -201,7 +214,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             text = "OK  Seç    Uzun OK  ★    ←  Kapat"
         }, -1, dp(36))
         panel.visibility = View.GONE
-        root.addView(panel, FrameLayout.LayoutParams(dp(306), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
+        root.addView(panel, FrameLayout.LayoutParams(dp(365), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
             marginStart = dp(26)
         })
         setContentView(root)
@@ -308,6 +321,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         exhausted = false
         play()
         scheduleSleep()
+        startGuide()
     }
 
     override fun onStop() {
@@ -317,6 +331,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
 
     // Do not decode video while the film catalogue is doing its first composition.
     internal fun releasePlayback() {
+        guideJob?.cancel()
+        updateJob?.cancel()
         cancelHistory()
         switching = true
         pressing = false
@@ -619,10 +635,100 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
     }
 
+    private val guide by lazy { TvGuide(applicationContext) }
+    private var guideJob: kotlinx.coroutines.Job? = null
+    private var updateJob: kotlinx.coroutines.Job? = null
+    private lateinit var program: TextView
+    private lateinit var following: TextView
+    private lateinit var progress: android.widget.ProgressBar
+
+    private fun applyLogo(view: TextView, image: android.graphics.Bitmap?) {
+        val icon = image?.let {
+            android.graphics.drawable.BitmapDrawable(resources, it).apply {
+                val h = dp(24)
+                setBounds(0, 0, minOf(dp(48), h * it.width / it.height), h)
+            }
+        }
+        view.compoundDrawablePadding = dp(8)
+        view.setCompoundDrawables(icon, null, null, null)
+    }
+
+    private fun renderGuide() {
+        guideJob?.cancel()
+        val epg = prefs.getBoolean("epg", true)
+        val logos = prefs.getBoolean("logos", true)
+        if (!epg && !logos) return
+        val listing = panel.isShown
+        if (!listing && (info.visibility != View.VISIBLE || digits.isNotEmpty())) return
+        val views = if (listing) rows.filter { it.visibility == View.VISIBLE } else listOf(title)
+        val names = views.map { it.tag as? String ?: return }
+        guideJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(100)
+            val schedules = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { guide.read(names) }.getOrDefault(emptyMap())
+            }
+            val now = System.currentTimeMillis() / 1000
+            views.forEachIndexed { i, view ->
+                val schedule = schedules[names[i]] ?: return@forEachIndexed
+                if (logos) applyLogo(view, schedule.logo)
+                if (!epg) return@forEachIndexed
+                val live = schedule.current(now)
+                if (listing) {
+                    if (live != null) {
+                        val text = android.text.SpannableStringBuilder(view.text.toString().substringBefore('\n'))
+                        val start = text.length
+                        text.append("\n").append(live.title)
+                        text.setSpan(android.text.style.RelativeSizeSpan(.78f), start, text.length, 33)
+                        text.setSpan(android.text.style.ForegroundColorSpan(palette.muted), start, text.length, 33)
+                        view.text = text
+                    }
+                } else {
+                    val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    fun time(t: Long) = clock.format(java.util.Date(t * 1000))
+                    if (live != null) {
+                        program.text = "${time(live.start)} – ${time(live.end)}    ${live.title}"
+                        program.visibility = View.VISIBLE
+                        progress.progress = ((now - live.start) * 100 / (live.end - live.start)).toInt()
+                        progress.visibility = View.VISIBLE
+                    }
+                    schedule.programs.firstOrNull { it.start >= (live?.end ?: now) }?.let {
+                        following.text = "Sırada   ${time(it.start)}    ${it.title}"
+                        following.visibility = View.VISIBLE
+                    }
+                }
+            }
+            if (listing) {
+                kotlinx.coroutines.delay(60000)
+                if (panel.isShown) drawPanel()
+            }
+        }
+    }
+
+    private fun startGuide() {
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            while (true) {
+                if (prefs.getBoolean("epg", true) || prefs.getBoolean("logos", true)) {
+                    val changed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { ProviderFeed.refreshGuide(applicationContext) }.getOrDefault(false)
+                    }
+                    if (changed) renderGuide()
+                }
+                kotlinx.coroutines.delay(3600000L)
+            }
+        }
+    }
+
     private fun showInfo() {
         handler.removeCallbacks(hide)
         if (panel.isShown) return drawPanel()
         info.visibility = View.VISIBLE
+        program.visibility = View.GONE
+        following.visibility = View.GONE
+        progress.visibility = View.GONE
+        applyLogo(title, null)
+        title.tag = channels[target].name
+        renderGuide()
         title.text = digits.ifEmpty { name(target) }
         status.text = when {
             digits.isNotEmpty() -> "Kanal numarası    01 – ${store.ordered.size}"
@@ -655,9 +761,12 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             row.visibility = if (first + offset < size) View.VISIBLE else View.GONE
             if (row.visibility == View.GONE) return@forEachIndexed
             val i = subset?.get(first + offset) ?: (first + offset)
+            row.tag = channels[i].name
+            applyLogo(row, null)
             row.text = (if (favorite(i)) "★  " else "") + name(i) + if (i == current) "   ●" else ""
             row.background = if (i == cursor) card(palette.focus).apply { setStroke(dp(2), palette.ring) } else null
         }
+        renderGuide()
     }
 
     private fun closePanel() {

@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.launcher.selectedTvIcon
+import com.nuvio.tv.ui.screens.settings.iconResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,6 +107,8 @@ fun StartupSplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            SelectedTvIcon(Modifier.size(86.dp))
+            Spacer(Modifier.height(8.dp))
             BrandWordmark(
                 modifier = Modifier.height(48.dp),
                 contentDescription = stringResource(R.string.cd_nuvio_logo),
@@ -114,4 +118,13 @@ fun StartupSplashScreen(
             LoadingIndicator(modifier = Modifier.size(NuvioTheme.spacing.xxxl))
         }
     }
+}
+
+@Composable
+internal fun SelectedTvIcon(modifier: Modifier) {
+    val context = LocalContext.current
+    val icon = remember(context) { context.selectedTvIcon().iconResource }
+    androidx.compose.foundation.Image(
+        androidx.compose.ui.res.painterResource(icon), null, modifier
+    )
 }

@@ -112,6 +112,8 @@ internal class LiveSettings(private val host: Activity, private val changed: (St
         add("Kanalları sırala ve gizle") { editChannels(LiveStore(host)) }
         add("Kumanda tuşları") { remote() }
         option("startup", "Açılış", listOf(0,1,2), 0, listOf("Bölüm seçimi","Canlı TV","Film ve Dizi"))
+        toggle("epg", "Yayın rehberi")
+        toggle("logos", "Kanal logoları")
         toggle("favoritesOnly", "Sadece favoriler arasında zap", false)
         toggle("auto", "Otomatik yedek geçişi")
         toggle("audioCheck", "Ses başlangıcını kontrol et")

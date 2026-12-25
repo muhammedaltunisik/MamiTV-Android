@@ -22,15 +22,6 @@ data class AppIconSettingsState(
 class AppIconManager @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
-    private val launcherClasses = mapOf(
-        AppIconOption.ORIGINAL to "com.nuvio.tv.launcher.AppIconDefault",
-        AppIconOption.ARCTIC_BLUE to "com.nuvio.tv.launcher.AppIconArcticBlue",
-        AppIconOption.EMERALD to "com.nuvio.tv.launcher.AppIconEmerald",
-        AppIconOption.ROSE_GOLD to "com.nuvio.tv.launcher.AppIconRoseGold",
-        AppIconOption.COPPER to "com.nuvio.tv.launcher.AppIconCopper",
-        AppIconOption.GRAPHITE to "com.nuvio.tv.launcher.AppIconGraphite"
-    )
-
     private val _state = MutableStateFlow(AppIconSettingsState())
     val state: StateFlow<AppIconSettingsState> = _state.asStateFlow()
 
@@ -59,14 +50,7 @@ class AppIconManager @Inject constructor(
         _state.value = current.copy(changeFailed = false)
     }
 
-    private fun currentOption(): AppIconOption {
-        val packageManager = context.packageManager
-        val explicitlyEnabled = launcherClasses.entries.firstOrNull { (_, className) ->
-            packageManager.getComponentEnabledSetting(component(className)) ==
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        }
-        return explicitlyEnabled?.key ?: AppIconOption.ORIGINAL
-    }
+    private fun currentOption() = context.selectedTvIcon()
 
     private fun restoreDefaultIfNeeded() {
         val packageManager = context.packageManager
@@ -129,4 +113,22 @@ class AppIconManager @Inject constructor(
 
     private fun component(className: String): ComponentName =
         ComponentName(context.packageName, className)
+}
+
+private val launcherClasses = mapOf(
+    AppIconOption.ORIGINAL to "com.nuvio.tv.launcher.AppIconDefault",
+    AppIconOption.ARCTIC_BLUE to "com.nuvio.tv.launcher.AppIconArcticBlue",
+    AppIconOption.EMERALD to "com.nuvio.tv.launcher.AppIconEmerald",
+    AppIconOption.ROSE_GOLD to "com.nuvio.tv.launcher.AppIconRoseGold",
+    AppIconOption.COPPER to "com.nuvio.tv.launcher.AppIconCopper",
+    AppIconOption.GRAPHITE to "com.nuvio.tv.launcher.AppIconGraphite"
+)
+
+internal fun Context.selectedTvIcon(): AppIconOption {
+    val manager = packageManager
+    val explicitlyEnabled = launcherClasses.entries.firstOrNull { (_, className) ->
+        manager.getComponentEnabledSetting(android.content.ComponentName(this, className)) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+    }
+    return explicitlyEnabled?.key ?: AppIconOption.ORIGINAL
 }
