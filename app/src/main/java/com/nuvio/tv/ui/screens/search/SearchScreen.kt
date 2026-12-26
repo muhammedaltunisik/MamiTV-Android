@@ -926,7 +926,7 @@ fun SearchScreen(
                             uiState.canExpandSearch) {
                             item(key = "extended_search") {
                                 androidx.tv.material3.Button(onClick = { viewModel.expandSearch() }) {
-                                    androidx.tv.material3.Text("Diğer kataloglarda ara")
+                                    androidx.tv.material3.Text("Diğer kaynaklarda ara")
                                 }
                             }
                         }

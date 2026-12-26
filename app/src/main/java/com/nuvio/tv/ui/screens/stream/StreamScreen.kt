@@ -985,6 +985,7 @@ private fun RightStreamSection(
                         exit = fadeOut(animationSpec = tween(300))
                     ) {
                         AddonFilterChips(
+                        remaining = streams.firstOrNull()?.remainingSources,
                             addons = availableAddons,
                             sourceChips = sourceChips,
                             selectedAddon = selectedAddonFilter,

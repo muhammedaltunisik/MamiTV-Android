@@ -395,6 +395,9 @@ class SearchViewModel @Inject constructor(
 
     private var extraSearch: Job? = null
 
+    private fun remainingCatalogs() = com.nuvio.tv.core.plugin.ProviderFeed.searchCatalogs
+        .filterNot { it in checkedCatalogs }
+
     fun expandSearch() {
         val query = activeSearchQuery ?: return
         val generation = searchGeneration
@@ -413,9 +416,7 @@ class SearchViewModel @Inject constructor(
     private suspend fun fallbackSearch(query: String, generation: Long, manual: Boolean = false) {
         if (!isCurrentSearch(generation, query)) return
         val cine = "https://v3-cinemeta.strem.io"
-        val sources = com.nuvio.tv.core.plugin.ProviderFeed.searchCatalogs
-            .filterNot { it == cine || it == "https://katalog.bigbullapp.com" }
-        val queue = ArrayDeque((sources.take(1) + cine + sources.drop(1)).filterNot { it in checkedCatalogs })
+        val queue = ArrayDeque(remainingCatalogs())
         val seen = catalogsMap.values.flatMap { row -> row.items.map { row.apiType to it.id } }.toMutableSet()
         suspend fun searchCatalog(base: String, id: String, name: String, type: String, catalogId: String, title: String) {
             val key = catalogKey(id, base, type, catalogId)
@@ -437,10 +438,10 @@ class SearchViewModel @Inject constructor(
             updateCatalogRowsNow()
         }
         kotlinx.coroutines.coroutineScope {
-            repeat(minOf(2, queue.size)) {
+            repeat(minOf(com.nuvio.tv.core.plugin.TvBudget.providerLimit, queue.size)) {
                 launch {
                     while (queue.isNotEmpty() && isCurrentSearch(generation, query)) {
-                        if (!manual && seen.size >= 20) break
+                        if (!manual && uiState.value.catalogRows.any { !it.isLoading && it.items.isNotEmpty() }) break
                         val url = queue.removeFirst()
                         checkedCatalogs.add(url)
                         try {
@@ -499,6 +500,7 @@ class SearchViewModel @Inject constructor(
         query: String,
         searchTargets: List<Pair<Addon, CatalogDescriptor>>
     ): String = buildString {
+        append(com.nuvio.tv.core.plugin.ProviderFeed.searchCatalogs)
         append(query.lowercase())
         append('|')
         append(hideUnreleasedContent)
@@ -597,9 +599,12 @@ class SearchViewModel @Inject constructor(
             catalogRowsUpdateJob?.cancel()
             resetCatalogAccumulator()
 
+            searchTargets.forEach { (addon, _) ->
+                checkedCatalogs.add(addon.baseUrl.trimEnd('/').removeSuffix("/manifest.json"))
+            }
             // Rows are left alone here. Clearing them produced an empty frame between the old
             // results and the placeholders below, which is the flash this screen used to show.
-            _uiState.update { it.copy(isSearching = true, error = null, installedAddons = addons, canExpandSearch = true) }
+            _uiState.update { it.copy(isSearching = true, error = null, installedAddons = addons, canExpandSearch = remainingCatalogs().isNotEmpty()) }
 
             if (searchTargets.isEmpty()) {
                 _uiState.update { it.copy(submittedQuery = query, catalogRows = emptyList()) }
@@ -634,7 +639,7 @@ class SearchViewModel @Inject constructor(
 
             // Emit placeholder rows with shimmer items so the UI shows
             // skeleton rows immediately instead of a spinner.
-            val placeholderRows = searchTargets.map { (addon, catalog) ->
+            val placeholderRows = searchTargets.take(2).map { (addon, catalog) ->
                 val key = catalogKey(
                     addonId = addon.id,
                     addonBaseUrl = addon.baseUrl,
@@ -684,14 +689,24 @@ class SearchViewModel @Inject constructor(
                 if (showingRealRows) state else state.copy(catalogRows = placeholderRows)
             }
 
-            val jobs = searchTargets.map { (addon, catalog) ->
+            val queue = ArrayDeque(searchTargets)
+            pendingCatalogResponses = queue.size
+            val jobs = List(minOf(queue.size, com.nuvio.tv.core.plugin.TvBudget.providerLimit)) {
                 launch {
-                    kotlinx.coroutines.withTimeoutOrNull(6000L) {
-                        loadCatalog(addon, catalog, query, generation)
+                    while (queue.isNotEmpty() && isCurrentSearch(generation, query)) {
+                        val (addon, catalog) = queue.removeFirst()
+                        try {
+                            kotlinx.coroutines.withTimeoutOrNull(6000L) {
+                                loadCatalog(addon, catalog, query, generation)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // A broken addon must not cancel the remaining searches.
+                        }
                     }
                 }
             }
-            pendingCatalogResponses = jobs.size
             activeSearchJobs = jobs
 
             // Wait for all jobs to complete so we can stop showing the global loading state.
@@ -701,7 +716,7 @@ class SearchViewModel @Inject constructor(
                     pendingCatalogResponses = 0
                     _uiState.update { state -> state.copy(catalogRows = state.catalogRows.filterNot { it.isLoading }) }
                     updateCatalogRowsNow()
-                    if (catalogsMap.values.none { it.items.isNotEmpty() }) {
+                    if (uiState.value.catalogRows.none { !it.isLoading && it.items.isNotEmpty() }) {
                         fallbackSearch(query, generation)
                     }
                 }
@@ -758,6 +773,7 @@ class SearchViewModel @Inject constructor(
                         type = catalog.apiType,
                         catalogId = catalog.id
                     )
+                    if (result.data.items.isNotEmpty()) _uiState.update { it.copy(error = null) }
                     catalogsMap[key] = result.data
                     pendingCatalogResponses = (pendingCatalogResponses - 1).coerceAtLeast(0)
                     scheduleCatalogRowsUpdate()
@@ -876,7 +892,8 @@ class SearchViewModel @Inject constructor(
             val orderedRows = catalogOrder.map { key ->
                 catalogsMap[key]
                     ?: state.catalogRows.find {
-                        it.stableKey() == key
+                        it.isLoading && it.items.firstOrNull()?.id?.startsWith("__placeholder_") == true &&
+                            it.stableKey() == key
                     }
             }.filterNotNull().filter { row ->
                 // Keep placeholder rows (shimmer) and rows with real items.
@@ -885,7 +902,7 @@ class SearchViewModel @Inject constructor(
                     row.items.firstOrNull()?.id?.startsWith("__placeholder_") == true
                 isPlaceholder || row.items.isNotEmpty()
             }
-            val filteredRows = if (hideUnreleasedContent) {
+            val releasedRows = if (hideUnreleasedContent) {
                 val today = LocalDate.now()
                 orderedRows.map { row ->
                     if (row.isLoading && row.items.firstOrNull()?.id?.startsWith("__placeholder_") == true) {
@@ -896,6 +913,13 @@ class SearchViewModel @Inject constructor(
                 }
             } else {
                 orderedRows
+            }
+            val seen = mutableSetOf<Pair<String, String>>()
+            val filteredRows = releasedRows.mapNotNull { row ->
+                if (row.isLoading && row.items.firstOrNull()?.id?.startsWith("__placeholder_") == true) row else {
+                    val items = row.items.filter { seen.add(row.apiType to it.id) }
+                    if (items.isEmpty()) null else row.copy(items = items)
+                }
             }
             state.copy(
                 suggestions = if (state.query.trim() == activeSearchQuery) {
@@ -1182,19 +1206,10 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
-        val primary = addons.filter { addon ->
-            addon.id == "org.bigbull.trcatalog" && addon.catalogs.any { it.isSearchable() }
-        }
-        val allSearchTargets = primary.ifEmpty { addons }.flatMap { addon ->
-            addon.catalogs
-                .filter { catalog -> catalog.isSearchable() }
-                .map { catalog -> addon to catalog }
-        }
+        return addons.flatMap { addon ->
+            addon.catalogs.filter { it.isSearchable() }.map { addon to it }
+        }.distinctBy { (addon, catalog) -> Triple(addon.baseUrl, catalog.apiType, catalog.id) }
 
-        // A title search needs one movie and one series catalog, never stream providers.
-        return allSearchTargets.sortedBy { if (it.second.apiType in setOf("movie", "series")) 0 else 1 }
-            .distinctBy { it.second.apiType.lowercase() }
-            .take(2)
     }
 
     /**

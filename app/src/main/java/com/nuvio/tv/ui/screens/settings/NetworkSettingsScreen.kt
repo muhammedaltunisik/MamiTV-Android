@@ -196,6 +196,11 @@ fun AdvancedSettingsContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var scanOptions by remember { mutableStateOf(com.nuvio.tv.core.plugin.ScanSettings.current) }
+    val saveScan: (com.nuvio.tv.core.plugin.ScanOptions) -> Unit = {
+        com.nuvio.tv.core.plugin.ScanSettings.save(context, it)
+        scanOptions = it
+    }
     var connectionType by remember { mutableStateOf(getConnectionType(context)) }
     var testState by remember { mutableStateOf(NetworkTestState.Idle) }
     var latencyMs by remember { mutableStateOf<Long?>(null) }
@@ -454,6 +459,31 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "source_scan_settings") {
+            SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Film ve dizi kaynak taraması") {
+                val low = com.nuvio.tv.core.plugin.TvBudget.low
+                ScanOptionRow("Paralel sağlayıcı sayısı",
+                    if (low) "Düşük RAM nedeniyle aynı anda en fazla 2 sağlayıcı çalışır."
+                    else "Otomatik mod 2 ile başlar. 3. saniyede 3, 6. saniyede 4 sağlayıcıya çıkar.",
+                    if (low) listOf(0, 1, 2) else listOf(0, 1, 2, 3, 4),
+                    if (scanOptions.parallel == 0) 0 else scanOptions.limit,
+                    { if (it == 0) "Otomatik" else it.toString() }
+                ) { saveScan(scanOptions.copy(parallel = it)) }
+                ScanOptionRow("Sağlayıcı zaman aşımı", "Her sağlayıcıya ayrılan süre toplam süreyi aşamaz.",
+                    listOf(10, 15, 20, 30), scanOptions.timeout, { "$it sn" }
+                ) { saveScan(scanOptions.copy(timeout = it)) }
+                ScanOptionRow("Toplam tarama süresi", "Her tarama için geçerlidir. Bulunan bağlantılar korunur.",
+                    listOf(15, 20, 30, 40, 60), scanOptions.total, { "$it sn" }
+                ) { saveScan(scanOptions.copy(total = it)) }
+                SettingsToggleRow(
+                    title = "Başarılı sağlayıcılara öncelik ver",
+                    subtitle = "Eklentileri sıralarken önceki sonuçları dikkate alır. Ayarlar sonraki taramada uygulanır.",
+                    checked = scanOptions.prioritize,
+                    onToggle = { saveScan(scanOptions.copy(prioritize = !scanOptions.prioritize)) }
+                )
+            }
+        }
+
         item(key = "performance_settings") {
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -468,7 +498,7 @@ fun AdvancedSettingsContent(
                 val limit = budget.providerLimit
                 val liveMb = budget.liveBufferMb
                 androidx.tv.material3.Text(
-                    text = "$profile  ·  Aynı anda $limit sağlayıcı  ·  Canlı TV tampon hedefi $liveMb MB\n" +
+                    text = "$profile  ·  Katalogda en fazla $limit sağlayıcı  ·  Canlı TV tampon hedefi $liveMb MB\n" +
                         "Aynı anda ${budget.bitmapWorkers} görsel çözülebilir. Video çözünürlüğü sınırlanmaz.",
                     color = NuvioTheme.colors.TextSecondary,
                     modifier = Modifier.padding(12.dp)
@@ -971,6 +1001,24 @@ private fun StreamTestResultRow(
             },
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             color = if (speed != null && !isRunning) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary
+        )
+    }
+}
+
+@Composable
+private fun ScanOptionRow(
+    title: String, subtitle: String, values: List<Int>, selected: Int,
+    label: (Int) -> String, onSelect: (Int) -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    SettingsActionRow(title = title, subtitle = subtitle, value = label(selected), onClick = { open = true })
+    if (open) {
+        SettingsSingleChoiceDialog(
+            title = title, subtitle = subtitle,
+            options = values.map { SettingsPickerOption(it, label(it)) },
+            selectedValue = selected,
+            onOptionSelected = { onSelect(it); open = false },
+            onDismiss = { open = false }, width = 460.dp, maxHeight = 360.dp
         )
     }
 }

@@ -118,12 +118,17 @@ private suspend fun PlayerRuntimeController.resolveCurrentStreamMimeType(
         )
         return
     }
+    // Some SetFilmIzle endpoints redirect to extensionless HLS playlists.
+    val setFilm = listOf(currentAddonName, _uiState.value.currentStreamName, streamName)
+        .any { it?.contains("SetFilmIzle", ignoreCase = true) == true }
     currentStreamMimeType = PlayerMediaSourceFactory.probeMimeType(
         url = url,
         headers = headers,
         filename = currentFilename,
         responseHeaders = currentStreamResponseHeaders
-    )
+    ) ?: if (setFilm) withTimeoutOrNull(3500L) {
+        PlayerMediaSourceFactory.probeNetworkMimeType(url, headers)
+    } else null
     Log.d(
         PlayerRuntimeController.TAG,
         "Resolved stream mimeType=${currentStreamMimeType ?: "unknown"} for url=$url"

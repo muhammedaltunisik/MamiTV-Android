@@ -46,8 +46,8 @@ internal object ProviderFeed {
     fun showList(activity: Activity) {
         val list = entries.value
         val store = prefs(activity)
-        val limit = TvBudget.providerLimit
-        val extraCatalogs = searchCatalogs.count { it != "https://v3-cinemeta.strem.io" && it != "https://katalog.bigbullapp.com" }
+        val limit = ScanSettings.current.limit
+        val extraCatalogs = searchCatalogs.size
         val count = channels(activity)?.size ?: 0
         val source = when {
             store.contains("checked-providers.json") -> "GitHub üzerinden güncellendi"
@@ -60,8 +60,8 @@ internal object ProviderFeed {
         } ?: listOf("Yerleşik liste veya kurulu eklentiler kullanılıyor.")
         AlertDialog.Builder(activity)
             .setTitle("GitHub yayın kaynakları")
-            .setMessage("$source  ·  $count kanal\nBigBull ve Cinemeta  ·  $extraCatalogs ek katalog\n" +
-                "Aynı anda en fazla $limit yayın sağlayıcısı. Daha fazla sonuç için oynatıcıda kaynakları yenile.\n\n" +
+            .setMessage("$source  ·  $count kanal\n$extraCatalogs GitHub arama kataloğu\n" +
+                "Aynı anda en fazla $limit yayın sağlayıcısı. Varsa “Diğer kaynaklarda ara” ile devam et.\n\n" +
                 lines.joinToString("\n"))
             .setPositiveButton("Kapat", null)
             .setNegativeButton("Yenile") { _, _ ->
@@ -90,37 +90,53 @@ internal object ProviderFeed {
             hint = "Salt okunur GitHub anahtarı"
             inputType = 129
             isSaveEnabled = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
         }
+        val pair = android.widget.Button(activity).apply { text = "Telefonla kur (QR)" }
         val form = android.widget.LinearLayout(activity).apply {
             orientation = android.widget.LinearLayout.VERTICAL
+            addView(pair)
             addView(input)
             addView(secret)
         }
         val dialog = AlertDialog.Builder(activity)
             .setTitle("GitHub yayın kaynakları")
-            .setMessage("Güvendiğin depoyu gir. main dalındaki providers.json ve channels.json okunur. Canlı TV için kanal listesi gereklidir.")
+            .setMessage("Telefonla aktar veya depo ve anahtarı elle gir. Yalnızca okuma yetkisi ver.")
             .setView(form).setNegativeButton("Vazgeç", null)
             .setNeutralButton("Anahtarı sil") { _, _ -> store.edit().remove("token").apply() }
             .setPositiveButton("Kaydet", null).show()
+        dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setOnDismissListener { secret.text.clear() }
+        pair.setOnClickListener {
+            val owner = activity as? androidx.activity.ComponentActivity ?: return@setOnClickListener
+            PhoneSetup.show(owner, input.text.toString().trim()) { repo, token ->
+                if (dialog.isShowing) {
+                    input.setText(repo)
+                    secret.setText(token)
+                    dialog.setMessage("Telefondan alındı. Depoyu kontrol et ve Kaydet'e bas.")
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
+                }
+            }
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val repo = input.text.toString().trim().removePrefix("https://github.com/").trimEnd('/')
-            if (repo.isNotEmpty() && !repo.matches(Regex("[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+"))) {
+            if (repo.isNotEmpty() && !PhoneSetup.validRepo(repo)) {
                 input.error = "GitHub depo adresini kontrol et"
             } else {
+                val token = secret.text.toString().trim()
+                val encrypted = if (token.isEmpty()) null else runCatching { protect(token) }.getOrNull()
+                if (token.isNotEmpty() && encrypted == null) {
+                    secret.error = "Anahtar kaydedilemedi"
+                    return@setOnClickListener
+                }
+                val edit = store.edit()
                 if (repo != store.getString("repo", DEFAULT)) {
-                    store.edit().clear().putString("repo", repo).apply()
+                    edit.clear().putString("repo", repo)
                     entries.value = null
                     searchCatalogs = emptyList()
                 }
-                val token = secret.text.toString().trim()
-                if (token.isNotEmpty()) {
-                    val encrypted = runCatching { protect(token) }.getOrNull()
-                    if (encrypted == null) {
-                        secret.error = "Anahtar kaydedilemedi"
-                        return@setOnClickListener
-                    }
-                    store.edit().putString("token", encrypted).remove("checked-channels.json").remove("checked-providers.json").apply()
-                }
+                if (encrypted != null) edit.putString("token", encrypted)
+                edit.remove("checked-channels.json").remove("checked-providers.json").apply()
                 dialog.dismiss()
                 onSaved()
             }
@@ -212,7 +228,9 @@ internal object ProviderFeed {
 
     fun guideFile(context: Context): java.io.File? {
         val repo = prefs(context).getString("repo", DEFAULT).orEmpty()
-        if (repo.isBlank()) return null
+        if (repo.isBlank()) {
+            return if (com.nuvio.tv.BuildConfig.DEBUG) java.io.File(context.cacheDir, "local-guide.zip") else null
+        }
         val id = java.util.UUID.nameUUIDFromBytes(repo.toByteArray())
         return java.io.File(context.cacheDir, "guide-$id.zip")
     }
@@ -221,6 +239,7 @@ internal object ProviderFeed {
     fun refreshGuide(context: Context): Boolean {
         val store = prefs(context)
         val repo = store.getString("repo", DEFAULT).orEmpty()
+        if (repo.isBlank()) return false
         val file = guideFile(context) ?: return false
         if (System.currentTimeMillis() - file.lastModified() in 0L..21600000L) return false
         val tmp = java.io.File.createTempFile("epg", ".part", context.cacheDir)

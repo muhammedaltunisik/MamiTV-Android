@@ -346,6 +346,7 @@ internal fun StreamSourcesSidePanel(
             ) {
                 Box(modifier = Modifier.onFocusChanged { chipsHasFocus = it.hasFocus }) {
                     AddonFilterChips(
+                        remaining = uiState.sourceFilteredStreams.firstOrNull()?.remainingSources,
                         addons = uiState.sourceAvailableAddons,
                         sourceChips = uiState.sourceChips,
                         selectedAddon = uiState.sourceSelectedAddonFilter,

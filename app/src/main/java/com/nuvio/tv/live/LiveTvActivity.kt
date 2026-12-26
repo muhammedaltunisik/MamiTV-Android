@@ -564,6 +564,10 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun action(code: Int) {
+        if (code == 11) {
+            toggleStar()
+            return
+        }
         closePanel()
         when (code) {
             0 -> recent()
@@ -578,22 +582,25 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             6 -> select(previous, 0)
             7 -> showSectionMenu(Section.LIVE)
             8 -> settings.show()
+            10 -> toolsMenu()
+            12 -> settings.help()
         }
     }
 
-    private fun toolsMenu() {
-        val codes = listOf(2, 3, 0, 1, 4, 5, 7, 8)
-        settings.menu("Canlı TV", codes.size, label = { LiveSettings.actions[codes[it]] }) { action(codes[it]) }
+    private fun toolsMenu(openedAt: Long = -1000L) {
+        val codes = listOf(2, 3, 0, 1, 4, 5, 7, 8, 12)
+        settings.menu("Canlı TV", codes.size, openedAt = openedAt, label = { LiveSettings.actions[codes[it]] }) { action(codes[it]) }
     }
 
     private fun favorite(i: Int) = channels[i].id in store.favorites
 
     private fun toggleStar() {
-        val id = channels[cursor].id
+        val id = channels[if (panel.isShown) cursor else target].id
         val added = store.favorites.add(id)
         if (!added) store.favorites.remove(id)
         prefs.edit().putStringSet("stars", store.favorites.toSet()).apply()
         notifyUser(if (added) "Favorilere eklendi" else "Favorilerden çıkarıldı")
+        if (!panel.isShown) return
         if (starred) starIndices = channels.indices.filter { favorite(it) }
         if (starred && !added) {
             cursor = step(cursor, 1, true)
@@ -628,12 +635,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
 
     private var held = false
     private var pressing = false
-    private val longOk = Runnable {
-        if (pressing) {
-            held = true
-            if (panel.isShown) toggleStar() else toolsMenu()
-        }
-    }
+    private var lastOkUp = -1000L
+    private var okDown = 0L
 
     private val guide by lazy { TvGuide(applicationContext) }
     private var guideJob: kotlinx.coroutines.Job? = null
@@ -643,6 +646,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     private lateinit var progress: android.widget.ProgressBar
 
     private fun applyLogo(view: TextView, image: android.graphics.Bitmap?) {
+        val old = view.compoundDrawables[0] as? android.graphics.drawable.BitmapDrawable
+        if (old?.bitmap === image) return
         val icon = image?.let {
             android.graphics.drawable.BitmapDrawable(resources, it).apply {
                 val h = dp(24)
@@ -651,6 +656,15 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
         view.compoundDrawablePadding = dp(8)
         view.setCompoundDrawables(icon, null, null, null)
+    }
+
+    private fun bindProgram(view: TextView, label: String, live: TvGuide.Show?) {
+        val value = if (live == null) label else "$label\n${live.title}"
+        if (value.contentEquals(view.text)) return
+        view.text = if (live == null) label else android.text.SpannableString(value).apply {
+            setSpan(android.text.style.RelativeSizeSpan(.78f), label.length + 1, length, 33)
+            setSpan(android.text.style.ForegroundColorSpan(palette.muted), label.length + 1, length, 33)
+        }
     }
 
     private fun renderGuide() {
@@ -663,7 +677,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         val views = if (listing) rows.filter { it.visibility == View.VISIBLE } else listOf(title)
         val names = views.map { it.tag as? String ?: return }
         guideJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(100)
+            if (!listing) kotlinx.coroutines.delay(100)
             val schedules = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { guide.read(names) }.getOrDefault(emptyMap())
             }
@@ -674,14 +688,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
                 if (!epg) return@forEachIndexed
                 val live = schedule.current(now)
                 if (listing) {
-                    if (live != null) {
-                        val text = android.text.SpannableStringBuilder(view.text.toString().substringBefore('\n'))
-                        val start = text.length
-                        text.append("\n").append(live.title)
-                        text.setSpan(android.text.style.RelativeSizeSpan(.78f), start, text.length, 33)
-                        text.setSpan(android.text.style.ForegroundColorSpan(palette.muted), start, text.length, 33)
-                        view.text = text
-                    }
+                    bindProgram(view, view.text.toString().substringBefore('\n'), live)
                 } else {
                     val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
                     fun time(t: Long) = clock.format(java.util.Date(t * 1000))
@@ -723,9 +730,11 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         handler.removeCallbacks(hide)
         if (panel.isShown) return drawPanel()
         info.visibility = View.VISIBLE
-        program.visibility = View.GONE
-        following.visibility = View.GONE
-        progress.visibility = View.GONE
+        // Keep the zap banner at its final height while the guide is loading.
+        val placeholder = if (prefs.getBoolean("epg", true)) View.INVISIBLE else View.GONE
+        program.visibility = placeholder
+        following.visibility = placeholder
+        progress.visibility = placeholder
         applyLogo(title, null)
         title.tag = channels[target].name
         renderGuide()
@@ -750,6 +759,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         val position = if (active) sourceIndex else preferredSource(cursor)
         sourceHint.text = when {
             active && exhausted -> "Açılamadı   ·   OK Tekrar dene"
+            prefs.getBoolean("rightPreview", false) -> if (count == 1) "Tek kaynak   ·   → İzle"
+                else "${position + 1}/$count   ·   → İzle   ·   Uzun → Kaynak değiştir"
             count == 1 -> "Tek kaynak"
             else -> "Kaynak ${position + 1}/$count    →  Değiştir"
         }
@@ -757,24 +768,30 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         val subset = if (starred) starIndices else null
         val size = subset?.size ?: channels.size
         val first = ((subset?.indexOf(cursor) ?: cursor) - 3).coerceIn(0, (size - rows.size).coerceAtLeast(0))
+        val now = System.currentTimeMillis() / 1000
+        val logos = prefs.getBoolean("logos", true)
+        val epg = prefs.getBoolean("epg", true)
         rows.forEachIndexed { offset, row ->
             row.visibility = if (first + offset < size) View.VISIBLE else View.GONE
             if (row.visibility == View.GONE) return@forEachIndexed
             val i = subset?.get(first + offset) ?: (first + offset)
             row.tag = channels[i].name
-            applyLogo(row, null)
-            row.text = (if (favorite(i)) "★  " else "") + name(i) + if (i == current) "   ●" else ""
+            val schedule = guide.cached(channels[i].name)
+            applyLogo(row, if (logos) schedule?.logo else null)
+            val label = (if (favorite(i)) "★  " else "") + name(i) + if (i == current) "   ●" else ""
+            bindProgram(row, label, if (epg) schedule?.current(now) else null)
             row.background = if (i == cursor) card(palette.focus).apply { setStroke(dp(2), palette.ring) } else null
         }
         renderGuide()
     }
 
     private fun closePanel() {
+        rightDown = null
         panel.visibility = View.GONE
         showInfo()
     }
 
-    private fun select(index: Int, delay: Long, manualSource: Int? = null) {
+    private fun select(index: Int, delay: Long, manualSource: Int? = null, keepPanel: Boolean = false) {
         handler.removeCallbacks(commitNumber)
         handler.removeCallbacks(tune)
         handler.removeCallbacks(watchdog)
@@ -788,20 +805,68 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         cancelHistory()
         target = Math.floorMod(index, channels.size)
         sourceIndex = manualSource ?: initialSource(target)
-        if (manualSource == null || !panel.isShown) closePanel() else drawPanel()
+        if (panel.isShown && (keepPanel || manualSource != null)) drawPanel() else closePanel()
         // Collapse repeated presses into one source change without delaying the overlay.
         handler.postDelayed(tune, delay)
+    }
+
+    private var rightDown: Long? = null
+    private var rightHeld = false
+    private var lastRightUp = -1000L
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) rightDown = null
+    }
+
+    // Decide once on release, never preview while a long press is still possible.
+    private fun panelRight(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (rightDown != null) {
+                    if (event.isLongPress) rightHeld = true
+                } else if (event.repeatCount == 0 && event.eventTime - lastRightUp > 175L) {
+                    rightDown = event.eventTime
+                    rightHeld = false
+                }
+            }
+            KeyEvent.ACTION_UP -> {
+                lastRightUp = event.eventTime
+                val start = rightDown ?: return true
+                rightDown = null
+                if (event.isCanceled) return true
+                if (rightHeld || event.eventTime - start >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                    cycleSource()
+                } else if (cursor != target || exhausted) {
+                    select(cursor, 0, keepPanel = true)
+                }
+            }
+        }
+        return true
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (channels.isEmpty()) return super.dispatchKeyEvent(event)
         val key = event.keyCode
+        if (key == KeyEvent.KEYCODE_DPAD_RIGHT && panel.isShown && prefs.getBoolean("rightPreview", false)) {
+            pressing = false
+            return panelRight(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            rightDown = null
+            lastRightUp = -1000L
+        }
         val ok = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER ||
             key == KeyEvent.KEYCODE_NUMPAD_ENTER
-        if (ok && event.action == KeyEvent.ACTION_UP && pressing) {
+        if (ok && event.action == KeyEvent.ACTION_UP) {
+            lastOkUp = event.eventTime
+            if (!pressing) return true
             pressing = false
-            handler.removeCallbacks(longOk)
-            if (!held && !event.isCanceled) {
+            if (event.isCanceled) return true
+            // Release before opening a dialog so repeats cannot activate its first item.
+            if (held || event.eventTime - okDown >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                if (panel.isShown) toggleStar() else toolsMenu(event.eventTime)
+            } else {
                 when {
                     !panel.isShown -> openPanel(false)
                     cursor == target && !exhausted -> closePanel()
@@ -811,13 +876,19 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             return true
         }
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
+        if (ok && (pressing || event.repeatCount > 0)) {
+            if (pressing && (event.isLongPress || event.eventTime - okDown >= android.view.ViewConfiguration.getLongPressTimeout())) held = true
+            return true
+        }
+        // Some keyboards deliver auto-repeat as rapid complete down/up pairs.
+        if (ok && event.eventTime - lastOkUp in 0L..175L) return true
+        if (!ok) lastOkUp = -1000L
         val up = key == KeyEvent.KEYCODE_DPAD_UP
         val down = key == KeyEvent.KEYCODE_DPAD_DOWN
         if (event.repeatCount > 0 && !up && !down && key != KeyEvent.KEYCODE_CHANNEL_UP &&
             key != KeyEvent.KEYCODE_CHANNEL_DOWN) return true
         if (!ok && pressing) {
             pressing = false
-            handler.removeCallbacks(longOk)
         }
         val digit = when (key) {
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> key - KeyEvent.KEYCODE_0
@@ -859,7 +930,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             ok -> {
                 pressing = true
                 held = false
-                handler.postDelayed(longOk, 550)
+                okDown = event.eventTime
             }
             key == KeyEvent.KEYCODE_MENU -> toolsMenu()
             panel.isShown && key == KeyEvent.KEYCODE_DPAD_LEFT -> closePanel()

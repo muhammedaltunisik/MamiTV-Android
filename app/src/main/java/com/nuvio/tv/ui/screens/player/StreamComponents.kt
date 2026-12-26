@@ -274,6 +274,7 @@ internal fun AddonFilterChips(
     selectedAddon: String?,
     isStillFetching: Boolean = false,
     onRefresh: (() -> Unit)? = null,
+    remaining: com.nuvio.tv.domain.model.RemainingSources? = null,
     onAddonSelected: (String?) -> Unit,
     externalFocusRequesters: List<FocusRequester>? = null,
     externalOrderedNames: List<String>? = null,
@@ -436,20 +437,49 @@ internal fun AddonFilterChips(
     ) {
         if (onRefresh != null) {
             item {
-                RefreshFilterChip(
-                    onClick = onRefresh,
-                    isLoading = isStillFetching,
-                    onFocusChanged = { isFocused ->
-                        refreshHasFocus = isFocused
-                        if (isFocused) {
-                            focusedChipIndex = 0
-                            onFocusIndexChanged(0)
-                        }
-                    },
-                    modifier = Modifier
-                        .focusRequester(focusRequesters[0])
-                        .focusProperties { canFocus = focusedChipIndex == 0 }
-                )
+                val moreFocus = remember { FocusRequester() }
+                val showMore = remaining != null && !isStillFetching
+                var moreFocused by remember { mutableStateOf(false) }
+                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    if (showMore) {
+                        RefreshFilterChip(
+                            onClick = {
+                                remaining?.request()
+                                onRefresh()
+                            },
+                            label = "Diğer kaynaklarda ara",
+                            onFocusChanged = { moreFocused = it },
+                            modifier = Modifier.focusRequester(moreFocus).onKeyEvent { event ->
+                                if (event.key == androidx.compose.ui.input.key.Key.DirectionRight) {
+                                    if (event.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN)
+                                        focusRequesters[0].requestFocus()
+                                    true
+                                } else false
+                            }
+                        )
+                    }
+                    RefreshFilterChip(
+                        onClick = onRefresh,
+                        label = if (isStillFetching) "Aranıyor…" else "Yenile",
+                        isLoading = isStillFetching,
+                        onFocusChanged = { isFocused ->
+                            refreshHasFocus = isFocused || moreFocused
+                            if (isFocused) {
+                                focusedChipIndex = 0
+                                onFocusIndexChanged(0)
+                            }
+                        },
+                        modifier = Modifier.focusRequester(focusRequesters[0])
+                            .focusProperties { canFocus = focusedChipIndex == 0 }
+                            .onKeyEvent { event ->
+                                if (showMore && event.key == androidx.compose.ui.input.key.Key.DirectionLeft) {
+                                    if (event.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN)
+                                        moreFocus.requestFocus()
+                                    true
+                                } else false
+                            }
+                    )
+                }
             }
         }
 

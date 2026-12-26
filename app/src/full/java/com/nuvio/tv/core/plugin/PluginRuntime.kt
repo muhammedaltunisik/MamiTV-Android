@@ -44,7 +44,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "PluginRuntime"
-private const val PLUGIN_TIMEOUT_MS = 18_000L
+private const val PLUGIN_TIMEOUT_MS = 31_000L
 private const val MAX_FETCH_RESPONSE_BYTES = 1024 * 1024
 private const val MAX_FETCH_BODY_CHARS = 1024 * 1024
 @Singleton

@@ -18,6 +18,8 @@ internal class TvGuide(private val context: Context) {
     private val cache = LruCache<String, Schedule>(24)
     private var revision = -1L
 
+    fun cached(name: String): Schedule? = cache.get(name)
+
     // Called only from the IO dispatcher. No playback or network operations here.
     @Synchronized
     fun read(names: List<String>): Map<String, Schedule> {

@@ -34,7 +34,8 @@ fun RefreshFilterChip(
     onClick: () -> Unit,
     isLoading: Boolean = false,
     onFocusChanged: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    label: String? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val contentColor = if (isFocused) {
@@ -104,7 +105,9 @@ fun RefreshFilterChip(
         ),
         shape = FilterChipDefaults.shape(shape = RoundedCornerShape(20.dp))
     ) {
-        Icon(
+        if (label != null) {
+            androidx.tv.material3.Text(text = label, color = contentColor, maxLines = 1)
+        } else Icon(
             imageVector = Icons.Rounded.Refresh,
             contentDescription = stringResource(R.string.cd_refresh),
             modifier = Modifier
