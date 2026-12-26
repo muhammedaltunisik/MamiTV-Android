@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -616,10 +617,10 @@ fun ContinueWatchingCard(
             titleMarqueeActive = true
         }
     }
-    val imageRequest = remember(effectiveImageModel, requestWidthPx, requestHeightPx, shouldBlur) {
+    val imageRequest = remember(TvMotion.profile, effectiveImageModel, requestWidthPx, requestHeightPx, shouldBlur) {
         val builder = ImageRequest.Builder(context)
             .data(effectiveImageModel)
-            .crossfade(true)
+            .crossfade(TvMotion.standard)
             .memoryCacheKey(
                 continueWatchingImageCacheKey(
                     effectiveImageModel, requestWidthPx, requestHeightPx, shouldBlur

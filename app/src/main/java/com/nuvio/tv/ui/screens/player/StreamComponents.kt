@@ -5,6 +5,7 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.isRtlLayout
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -106,7 +107,7 @@ internal fun StreamItem(
                 .data(logo)
                 .size(width = logoDecodeSize, height = logoDecodeSize)
                 .memoryCacheKey("${logo}_${logoDecodeSize}x${logoDecodeSize}")
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .build()
         }
     }
@@ -284,7 +285,7 @@ internal fun AddonFilterChips(
     debugTag: String = "AddonFilterChips"
 ) {
     val isRtl = isRtlLayout()
-    val chipMap = sourceChips.associateBy { it.name }
+    val chipMap = remember(sourceChips) { sourceChips.associateBy { it.name } }
     val orderedNames = externalOrderedNames ?: remember(addons, sourceChips) {
         buildList {
             addAll(addons)
@@ -460,7 +461,12 @@ internal fun AddonFilterChips(
                     }
                     RefreshFilterChip(
                         onClick = onRefresh,
-                        label = if (isStillFetching) "Aranıyor…" else "Yenile",
+                        label = when {
+                            !isStillFetching -> "Yenile"
+                            sourceChips.isEmpty() || TvMotion.standard -> "Aranıyor…"
+                            else -> "Aranıyor · " + sourceChips.count { it.status == SourceChipStatus.SUCCESS } +
+                                "/" + sourceChips.size + " başarılı"
+                        },
                         isLoading = isStillFetching,
                         onFocusChanged = { isFocused ->
                             refreshHasFocus = isFocused || moreFocused

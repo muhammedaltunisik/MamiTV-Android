@@ -60,7 +60,7 @@ data class NuvioFocusTokens(
 )
 
 object NuvioMotion {
-    val tokens = NuvioMotionTokens(
+    private val original = NuvioMotionTokens(
         durations = NuvioMotionDurations(
             instant = 0,
             quick = 125,
@@ -89,6 +89,21 @@ object NuvioMotion {
         pressedScale = 0.98f,
         reducedMotionScale = 1f
     )
+
+    private fun reduced(duration: Int) = original.copy(durations = original.durations.copy(
+        quick = minOf(duration, 90), fast = minOf(duration, 100), medium = duration,
+        slow = duration, overlay = duration, hero = duration,
+        sidebarLabelIn = minOf(duration, 100), sidebarLabelOut = minOf(duration, 100),
+        sidebarPanelIn = duration, sidebarPanelOut = duration, sidebarBloomOut = duration,
+        sidebarEnter = duration, sidebarExit = duration
+    ))
+    private val balanced = reduced(150)
+    private val minimum = reduced(0)
+    val tokens get() = when (TvMotion.profile) {
+        MotionProfile.STANDARD -> original
+        MotionProfile.BALANCED -> balanced
+        MotionProfile.MINIMUM -> minimum
+    }
 
     fun <T> quickTween(): TweenSpec<T> = tween(tokens.durations.quick, easing = tokens.easings.standard)
 

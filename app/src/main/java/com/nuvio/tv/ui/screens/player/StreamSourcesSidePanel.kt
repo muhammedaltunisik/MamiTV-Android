@@ -5,6 +5,7 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.isRtlLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -341,8 +342,8 @@ internal fun StreamSourcesSidePanel(
 
             AnimatedVisibility(
                 visible = uiState.sourceChips.isNotEmpty() || uiState.sourceAvailableAddons.isNotEmpty(),
-                enter = fadeIn(animationSpec = tween(200)),
-                exit = fadeOut(animationSpec = tween(120))
+                enter = fadeIn(animationSpec = tween(TvMotion.ms(200, 150))),
+                exit = fadeOut(animationSpec = tween(TvMotion.ms(120, 100)))
             ) {
                 Box(modifier = Modifier.onFocusChanged { chipsHasFocus = it.hasFocus }) {
                     AddonFilterChips(

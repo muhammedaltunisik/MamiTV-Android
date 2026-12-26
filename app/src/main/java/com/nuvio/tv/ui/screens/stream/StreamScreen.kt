@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.stream
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Intent
@@ -186,8 +187,8 @@ fun StreamScreen(
         }
     }
 
-    val streamHazeState = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
+    val streamHazeState = remember(TvMotion.profile) {
+        if (TvMotion.standard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HazeState() else null
     }
 
     LaunchedEffect(restoreSourceSelection) {
@@ -560,6 +561,7 @@ fun StreamScreen(
                     },
                     onRetry = { viewModel.onEvent(StreamScreenEvent.OnRetry) },
                     onExpandStreams = { viewModel.expandFilteredStreamsIfNeeded() },
+                    onStreamAnchor = viewModel::setStreamAnchor,
                     hazeState = streamHazeState,
                     modifier = Modifier
                         .weight(0.6f)
@@ -637,7 +639,7 @@ internal fun StreamBackdrop(
     }
     val imageAlpha by animateFloatAsState(
         targetValue = if (isLoading) 0.7f else 0.5f,
-        animationSpec = tween(500),
+        animationSpec = tween(TvMotion.ms(500, 150)),
         label = "backdrop_image_alpha"
     )
 
@@ -830,6 +832,7 @@ private fun RightStreamSection(
     onRestoreFocusedStreamHandled: () -> Unit,
     onRetry: () -> Unit,
     onExpandStreams: () -> Unit = {},
+    onStreamAnchor: (String?) -> Unit,
     hazeState: HazeState?,
     modifier: Modifier = Modifier
 ) {
@@ -926,12 +929,12 @@ private fun RightStreamSection(
     ) {
         androidx.compose.animation.AnimatedVisibility(
             visible = enter,
-            enter = fadeIn(animationSpec = tween(260)) +
+            enter = fadeIn(animationSpec = tween(TvMotion.ms(260, 150))) +
                 slideInHorizontally(
-                    animationSpec = tween(260),
+                    animationSpec = tween(TvMotion.ms(260, 150)),
                     initialOffsetX = { fullWidth -> (fullWidth * 0.06f).toInt().towardEnd(isRtl) }
                 ),
-            exit = fadeOut(animationSpec = tween(120))
+            exit = fadeOut(animationSpec = tween(TvMotion.ms(120, 100)))
         ) {
             // Content area – resume pill, addon chips and streams all inside one card
             Column(
@@ -953,7 +956,7 @@ private fun RightStreamSection(
                         if (hazeState != null) {
                             Color(0xFF1C1C1E).copy(alpha = 0.65f)
                         } else {
-                            NuvioTheme.colors.BackgroundCard.copy(alpha = 0.5f)
+                            NuvioTheme.colors.BackgroundCard.copy(alpha = if (TvMotion.standard) 0.5f else 0.88f)
                         }
                     )
                     .padding(NuvioTheme.spacing.lg)
@@ -981,8 +984,8 @@ private fun RightStreamSection(
                 Box(modifier = Modifier.height(NuvioTheme.spacing.huge)) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = sourceChips.isNotEmpty() || (!isLoading && availableAddons.isNotEmpty()),
-                        enter = fadeIn(animationSpec = tween(300)),
-                        exit = fadeOut(animationSpec = tween(300))
+                        enter = fadeIn(animationSpec = tween(TvMotion.ms(300, 120))),
+                        exit = fadeOut(animationSpec = tween(TvMotion.ms(300, 120)))
                     ) {
                         AddonFilterChips(
                         remaining = streams.firstOrNull()?.remainingSources,
@@ -1047,7 +1050,10 @@ private fun RightStreamSection(
                                 onUserNavigatedFromFirstResult = {
                                     userMovedFromFirstResult = true
                                 },
-                                onFocusedStreamKeyChanged = { focusedStreamKeyInList = it },
+                                onFocusedStreamKeyChanged = {
+                                    focusedStreamKeyInList = it
+                                    onStreamAnchor(it)
+                                },
                                 onFocusChanged = { listHasFocus = it },
                                 onExpandStreams = onExpandStreams
                             )
@@ -1182,7 +1188,7 @@ private fun StreamsList(
             val base = stream.stableKey(0)
             val occurrence = seen.getOrDefault(base, 0)
             seen[base] = occurrence + 1
-            stream.stableKey(occurrence)
+            if (occurrence == 0) base else stream.stableKey(occurrence)
         }
     }
     val firstStreamKey = streamKeys.firstOrNull()

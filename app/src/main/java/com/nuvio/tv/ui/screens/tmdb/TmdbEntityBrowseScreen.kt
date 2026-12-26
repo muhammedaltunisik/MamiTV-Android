@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.tmdb
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -341,7 +342,7 @@ private fun rememberBackgroundRequest(
         backgroundItem?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .build()
         }
     }
@@ -420,7 +421,7 @@ private fun TmdbEntityHero(
             val logoPainter = rememberAsyncImagePainter(
                 model = ImageRequest.Builder(context)
                     .data(data.header.logo)
-                    .crossfade(true)
+                    .crossfade(TvMotion.standard)
                     .allowHardware(false) // needed to read pixels
                     .build()
             )

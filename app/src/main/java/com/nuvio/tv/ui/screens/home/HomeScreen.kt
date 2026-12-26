@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.core.tracking.providerId
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -341,10 +342,10 @@ fun HomeScreen(
                         enter = if (useNoEnterTransition) {
                             EnterTransition.None
                         } else {
-                            fadeIn(animationSpec = tween(320)) +
+                            fadeIn(animationSpec = tween(TvMotion.ms(320))) +
                                 slideInVertically(
                                     initialOffsetY = { it / 24 },
-                                    animationSpec = tween(320)
+                                    animationSpec = tween(TvMotion.ms(320))
                                 )
                         }
                     ) {

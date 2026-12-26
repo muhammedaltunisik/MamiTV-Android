@@ -129,6 +129,11 @@ class StreamScreenViewModel @Inject constructor(
     private var streamBadgePresentationJob: Job? = null
     private var streamFilterExpandJob: Job? = null
     private var streamFilterFullList: List<Stream> = emptyList()
+    private var streamAnchor: String? = null
+
+    fun setStreamAnchor(key: String?) {
+        streamAnchor = key
+    }
     private var streamBadgePresentationRequestId = 0L
     private var badgedAddonNames: Set<String> = emptySet()
     private var playbackMetaVideos: List<Video>? = null
@@ -603,12 +608,17 @@ class StreamScreenViewModel @Inject constructor(
                 contentId?.let { bingeGroupCacheDataStore.getInfoHash(it) }
             } else null
 
+            var lastOrderedInput: List<AddonStreams>? = null
+            var lastOrderedGroups = emptyList<AddonStreams>()
             fun applySuccess(addonStreamGroups: List<AddonStreams>, isAllLoaded: Boolean) {
-                val orderedAddonStreams = StreamAutoPlaySelector.orderAddonStreams(
-                    addonStreamGroups,
-                    sourceOrder,
-                    preferredServerNames
-                )
+                // Completion/timeout may re-run autoplay on the same snapshot.
+                if (lastOrderedInput !== addonStreamGroups) {
+                    lastOrderedGroups = StreamAutoPlaySelector.orderAddonStreams(
+                        addonStreamGroups, sourceOrder, preferredServerNames
+                    )
+                    lastOrderedInput = addonStreamGroups
+                }
+                val orderedAddonStreams = lastOrderedGroups
 
                 // Preserve badges already computed by prior badge jobs so they
                 // don't vanish when repository emits fresh (badge-less) streams.
@@ -721,19 +731,22 @@ class StreamScreenViewModel @Inject constructor(
                 }
 
                 val currentFilter = _uiState.value.selectedAddonFilter?.takeIf { it in availableAddons }
-                val fullFiltered = groupStreamsByProvider(if (currentFilter == null) {
-                    allStreams
+                val state = _uiState.value
+                val fullFiltered = if (state.selectedAddonFilter == currentFilter && state.allStreams == allStreams) {
+                    streamFilterFullList
                 } else {
-                    allStreams.filter { it.addonGroupName == currentFilter }
-                })
-                streamFilterFullList = fullFiltered
-                val currentPageSize = _uiState.value.filteredStreams.size
-                val isFirstLoad = currentPageSize == 0
-                val paginatedStreams = if (isFirstLoad && fullFiltered.size > STREAM_FILTER_PAGE_SIZE) {
-                    fullFiltered.subList(0, STREAM_FILTER_PAGE_SIZE)
-                } else {
-                    fullFiltered
+                    groupStreamsByProvider(if (currentFilter == null) allStreams else {
+                        allStreams.filter { it.addonGroupName == currentFilter }
+                    })
                 }
+                streamFilterFullList = fullFiltered
+                val pageEnd = streamPageEnd(
+                    fullFiltered, state.filteredStreams.size, STREAM_FILTER_PAGE_SIZE,
+                    if (currentFilter == state.selectedAddonFilter) streamAnchor else null
+                )
+                val paginatedStreams = if (fullFiltered.size > pageEnd) {
+                    fullFiltered.subList(0, pageEnd)
+                } else fullFiltered
 
                 updateUiStateIfChanged {
                     it.copy(
@@ -866,7 +879,7 @@ class StreamScreenViewModel @Inject constructor(
                     forceRefresh = forceRefresh,
                     priorityBingeGroup = persistedBingeGroup,
                     contentId = contentId
-                ).collect { result ->
+                ).batchStreamUpdates().collect { result ->
                     when (result) {
                         is NetworkResult.Success -> {
                             lastSuccessData = result.data
@@ -1352,6 +1365,7 @@ class StreamScreenViewModel @Inject constructor(
     }
 
     private fun filterByAddon(addonName: String?) {
+        if (addonName != _uiState.value.selectedAddonFilter) streamAnchor = null
         streamFilterExpandJob?.cancel()
         updateUiStateIfChanged { state ->
             if (state.selectedAddonFilter == addonName) {

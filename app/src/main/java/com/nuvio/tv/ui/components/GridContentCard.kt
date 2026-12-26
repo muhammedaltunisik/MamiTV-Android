@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -208,10 +209,10 @@ fun GridContentCard(
                     item.poster
                 }
                 val revalidationKey = com.nuvio.tv.core.image.rememberImageRevalidationKey(effectiveImageUrl)
-                val imageModel = remember(effectiveImageUrl, requestWidthPx, requestHeightPx, revalidationKey) {
+                val imageModel = remember(TvMotion.profile, effectiveImageUrl, requestWidthPx, requestHeightPx, revalidationKey) {
                     val builder = ImageRequest.Builder(context)
                         .data(effectiveImageUrl)
-                        .crossfade(imageCrossfade)
+                        .crossfade(imageCrossfade && TvMotion.standard)
                         .size(width = requestWidthPx, height = requestHeightPx)
                         .memoryCacheKey("${effectiveImageUrl}_${requestWidthPx}x${requestHeightPx}_v$revalidationKey")
                     if (revalidationKey > 0) {
@@ -261,10 +262,10 @@ fun GridContentCard(
                                     onDrawBehind { drawRect(gradient) }
                                 }
                         )
-                        val logoRequest = remember(item.logo) {
+                        val logoRequest = remember(TvMotion.profile, item.logo) {
                             ImageRequest.Builder(context)
                                 .data(item.logo)
-                                .crossfade(true)
+                                .crossfade(TvMotion.standard)
                                 .build()
                         }
                         AsyncImage(
@@ -322,10 +323,10 @@ fun GridContentCard(
                                 onDrawBehind { drawRect(gradient) }
                             }
                     )
-                    val logoRequest = remember(item.logo) {
+                    val logoRequest = remember(TvMotion.profile, item.logo) {
                         ImageRequest.Builder(context)
                             .data(item.logo)
-                            .crossfade(true)
+                            .crossfade(TvMotion.standard)
                             .build()
                     }
                     AsyncImage(

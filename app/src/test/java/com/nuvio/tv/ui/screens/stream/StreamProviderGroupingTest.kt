@@ -1,6 +1,11 @@
 package com.nuvio.tv.ui.screens.stream
 
+import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.Stream
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -52,5 +57,44 @@ class StreamProviderGroupingTest {
         assertNull(streamProviderHeader(grouped[50], page.last()))
         assertEquals("Zulu", streamProviderHeader(grouped[60], grouped[59]))
         assertEquals(grouped, groupStreamsByProvider(grouped))
+    }
+
+    @Test fun incrementalPagesRetainFocusAndDoNotExpandToAllResults() {
+        val duplicate = stream("Alpha", "same")
+        val items = listOf(duplicate) + (1..150).map { stream("Alpha", "$it") } +
+            duplicate + (151..500).map { stream("Alpha", "$it") }
+        assertEquals(100, streamPageEnd(items, 15, 100, null))
+        assertEquals(200, streamPageEnd(items, 200, 100, null))
+        assertEquals(100, streamPageEnd(items, 100, 100, duplicate.stableKey()))
+        assertEquals(152, streamPageEnd(items, 100, 100, duplicate.stableKey(1)))
+        assertEquals(100, streamPageEnd(items, 100, 100, stream(null, "gone").stableKey()))
+    }
+
+    @Test fun burstPreservesInitialFinalAndFailureEvents() = runTest {
+        val events = flow<NetworkResult<List<AddonStreams>>> {
+            emit(NetworkResult.Loading)
+            for (n in 1..30) {
+                val items = (1..n).map { stream("Alpha", "$it") }
+                emit(NetworkResult.Success(listOf(AddonStreams("Repository", null, items))))
+            }
+            emit(NetworkResult.Error("offline"))
+        }.batchStreamUpdates().toList()
+        val sizes = events.mapNotNull {
+            if (it is NetworkResult.Success) it.data.single().streams.size else null
+        }
+        assertEquals(NetworkResult.Loading, events.first())
+        assertEquals(1, sizes.first())
+        assertEquals(30, sizes.last())
+        assertEquals(NetworkResult.Error("offline"), events.last())
+    }
+
+    @Test fun completionFlushesLastSnapshot() = runTest {
+        val updates = flow<NetworkResult<List<AddonStreams>>> {
+            repeat(3) { n ->
+                emit(NetworkResult.Success(listOf(AddonStreams("Repository", null, listOf(stream(null, "$n"))))))
+            }
+        }.batchStreamUpdates().toList()
+        val last = updates.last()
+        assertEquals("2", if (last is NetworkResult.Success) last.data.single().streams.single().name else null)
     }
 }

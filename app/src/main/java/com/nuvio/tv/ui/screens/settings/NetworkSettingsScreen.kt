@@ -3,6 +3,7 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.core.network.NetworkConnectionKind
 import com.nuvio.tv.core.network.NetworkTransport
 import com.nuvio.tv.core.network.networkConnectionKind
@@ -459,20 +460,30 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "motion_profile") {
+            SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Hareket ve geçişler") {
+                val profiles = com.nuvio.tv.ui.theme.MotionProfile.values()
+                AdvancedChoiceRow("Animasyon profili",
+                    "Standart orijinal efektleri kullanır. Dengeli geçişleri kısaltır. Minimum açılış animasyonunu da kapatır. Kumanda odağı her zaman görünür.",
+                    profiles.indices.toList(), TvMotion.profile.ordinal, { profiles[it].title }
+                ) { TvMotion.select(context, profiles[it]) }
+            }
+        }
+
         item(key = "source_scan_settings") {
             SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Film ve dizi kaynak taraması") {
                 val low = com.nuvio.tv.core.plugin.TvBudget.low
-                ScanOptionRow("Paralel sağlayıcı sayısı",
+                AdvancedChoiceRow("Paralel sağlayıcı sayısı",
                     if (low) "Düşük RAM nedeniyle aynı anda en fazla 2 sağlayıcı çalışır."
                     else "Otomatik mod 2 ile başlar. 3. saniyede 3, 6. saniyede 4 sağlayıcıya çıkar.",
                     if (low) listOf(0, 1, 2) else listOf(0, 1, 2, 3, 4),
                     if (scanOptions.parallel == 0) 0 else scanOptions.limit,
                     { if (it == 0) "Otomatik" else it.toString() }
                 ) { saveScan(scanOptions.copy(parallel = it)) }
-                ScanOptionRow("Sağlayıcı zaman aşımı", "Her sağlayıcıya ayrılan süre toplam süreyi aşamaz.",
+                AdvancedChoiceRow("Sağlayıcı zaman aşımı", "Her sağlayıcıya ayrılan süre toplam süreyi aşamaz.",
                     listOf(10, 15, 20, 30), scanOptions.timeout, { "$it sn" }
                 ) { saveScan(scanOptions.copy(timeout = it)) }
-                ScanOptionRow("Toplam tarama süresi", "Her tarama için geçerlidir. Bulunan bağlantılar korunur.",
+                AdvancedChoiceRow("Toplam tarama süresi", "Her tarama için geçerlidir. Bulunan bağlantılar korunur.",
                     listOf(15, 20, 30, 40, 60), scanOptions.total, { "$it sn" }
                 ) { saveScan(scanOptions.copy(total = it)) }
                 SettingsToggleRow(
@@ -1006,7 +1017,7 @@ private fun StreamTestResultRow(
 }
 
 @Composable
-private fun ScanOptionRow(
+private fun AdvancedChoiceRow(
     title: String, subtitle: String, values: List<Int>, selected: Int,
     label: (Int) -> String, onSelect: (Int) -> Unit
 ) {

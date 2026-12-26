@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.theme.NuvioMotion
 
@@ -151,11 +152,11 @@ fun HeroContentSection(
     val canToggleWatched = remember(meta) {
         meta.isWatchedAsOneItem() || meta.isSeriesWithWatchableEpisodes()
     }
-    val logoModel =remember(context, meta.logo) {
+    val logoModel = remember(TvMotion.profile, context, meta.logo) {
         meta.logo?.let { logo ->
             ImageRequest.Builder(context)
                 .data(logo)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .build()
         }
     }
@@ -185,7 +186,7 @@ fun HeroContentSection(
     val hideForTrailer = isTrailerPlaying && hideLogoDuringTrailer
     val hideSlideOffset by animateDpAsState(
         targetValue = if (hideForTrailer) 140.dp else 0.dp,
-        animationSpec = if (hideForTrailer) tween(600) else snap(),
+        animationSpec = if (hideForTrailer) tween(TvMotion.ms(600, 150)) else snap(),
         label = "heroHideSlide"
     )
     val logoHideAlpha by animateFloatAsState(
@@ -196,17 +197,17 @@ fun HeroContentSection(
     // Animate logo properties for trailer mode
     val logoHeight by animateDpAsState(
         targetValue = if (isTrailerPlaying && !hideLogoDuringTrailer) 60.dp else 100.dp,
-        animationSpec = tween(600),
+        animationSpec = if (TvMotion.standard) tween(600) else snap(),
         label = "logoHeight"
     )
     val logoBottomPadding by animateDpAsState(
         targetValue = if (isTrailerPlaying && !hideLogoDuringTrailer) NuvioTheme.spacing.xl else NuvioTheme.spacing.lg,
-        animationSpec = tween(600),
+        animationSpec = if (TvMotion.standard) tween(600) else snap(),
         label = "logoPadding"
     )
     val logoMaxWidth by animateFloatAsState(
         targetValue = if (isTrailerPlaying && !hideLogoDuringTrailer) 0.25f else 0.4f,
-        animationSpec = tween(600),
+        animationSpec = if (TvMotion.standard) tween(600) else snap(),
         label = "logoWidth"
     )
     // During a trailer the hero fills the screen so the logo sits at the bottom
@@ -214,7 +215,7 @@ fun HeroContentSection(
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val heroHeight by animateDpAsState(
         targetValue = if (isTrailerPlaying) maxOf(540.dp, screenHeight) else 540.dp,
-        animationSpec = tween(600),
+        animationSpec = if (TvMotion.standard) tween(600) else snap(),
         label = "heroHeight"
     )
     Column(
@@ -228,7 +229,7 @@ fun HeroContentSection(
                 .fillMaxWidth()
                 .graphicsLayer { translationY = hideSlideOffset.toPx() }
                 .animateContentSize(
-                    animationSpec = tween(600)
+                    animationSpec = if (TvMotion.standard) tween(600) else snap()
                 )
                 .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.lg),
             verticalArrangement = Arrangement.Bottom
@@ -266,8 +267,8 @@ fun HeroContentSection(
             // Everything below the logo fades out during trailer
             AnimatedVisibility(
                 visible = isTrailerPlaying && !hideLogoDuringTrailer,
-                enter = fadeIn(tween(600)),
-                exit = fadeOut(tween(300))
+                enter = fadeIn(tween(TvMotion.ms(600, 150))),
+                exit = fadeOut(tween(TvMotion.ms(300, 120)))
             ) {
                 Text(
                     text = stringResource(R.string.hero_press_back_trailer),

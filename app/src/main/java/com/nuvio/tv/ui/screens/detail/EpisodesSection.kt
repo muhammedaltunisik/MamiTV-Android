@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.util.RtlKeyUtils
 import com.nuvio.tv.ui.util.isRtlLayout
@@ -461,7 +462,7 @@ private fun SeasonPosterImage(posterUrl: String?, shape: Shape) {
             val heightPx = with(density) { height.roundToPx() }.coerceAtLeast(1)
             ImageRequest.Builder(context)
                 .data(url)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .size(width = widthPx * 2, height = heightPx * 2)
                 .allowRgb565(false)
                 .transformations(SmoothDownscaleTransformation(widthPx, heightPx))
@@ -931,10 +932,10 @@ private fun EpisodeCard(
     val badgeShape = remember(cardMetrics.episodeBadgeCornerRadius) { RoundedCornerShape(cardMetrics.episodeBadgeCornerRadius) }
     val progressBgColor = remember { Color.Black.copy(alpha = 0.45f) }
     val notStartedBadgeColor = remember(textSecondary) { textSecondary.copy(alpha = 0.9f) }
-    val thumbnailRequest = remember(context, episode.thumbnail, thumbnailWidthPx, thumbnailHeightPx, shouldBlur) {
+    val thumbnailRequest = remember(TvMotion.profile, context, episode.thumbnail, thumbnailWidthPx, thumbnailHeightPx, shouldBlur) {
         ImageRequest.Builder(context)
             .data(episode.thumbnail)
-            .crossfade(true)
+            .crossfade(TvMotion.standard)
             .size(width = thumbnailWidthPx, height = thumbnailHeightPx)
             .apply {
                 if (shouldBlur) {

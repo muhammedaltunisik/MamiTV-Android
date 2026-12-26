@@ -1,5 +1,6 @@
 package com.nuvio.tv
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
 import android.content.Intent
@@ -431,7 +432,7 @@ open class MainActivity : ComponentActivity() {
             intentFlags = intent?.flags ?: 0
         )
         val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
-        if (!fromPicker && isFreshLaunch && launchContentId == null && animationRes != 0 &&
+        if (!TvMotion.minimum && !fromPicker && isFreshLaunch && launchContentId == null && animationRes != 0 &&
             intent?.action != Intent.ACTION_VIEW && intent?.data == null
         ) {
             launchAnimation = LaunchAnimationState(animationRes, iconRes)

@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
@@ -1156,7 +1157,8 @@ private fun ModernCarouselCard(
             if (activeWidthAnim.targetValue != targetCardWidth) {
                 activeWidthAnim.animateTo(
                     targetValue = targetCardWidth,
-                    animationSpec = spring(visibilityThreshold = Dp.VisibilityThreshold)
+                    animationSpec = if (TvMotion.standard) spring(visibilityThreshold = Dp.VisibilityThreshold)
+                        else tween(TvMotion.ms(180, 100))
                 )
             }
         }
@@ -1250,13 +1252,13 @@ private fun ModernCarouselCard(
 
     val revalidationKey = com.nuvio.tv.core.image.rememberImageRevalidationKey(imageUrl)
     var customPosterLoadFailed by remember(imageUrl) { mutableStateOf(false) }
-    val imageModel = remember(context, imageUrl, requestWidthPx, requestHeightPx, revalidationKey, isCollectionFolder) {
+    val imageModel = remember(TvMotion.profile, context, imageUrl, requestWidthPx, requestHeightPx, revalidationKey, isCollectionFolder) {
         imageUrl?.let {
             val isLandscapeCustomPoster = useLandscapeOverlayTreatment && !effectiveIgnoreLandscapePoster && !item.metaPreview?.landscapePoster.isNullOrBlank()
             val fallbackUrl = item.cardImageFallbackUrl(isLandscapeCustomPoster)
             val builder = ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .memoryCacheKey(cardImageMemoryCacheKey(it, requestWidthPx, requestHeightPx, fallbackUrl, revalidationKey))
                 .size(width = requestWidthPx, height = requestHeightPx)
             if (isCollectionFolder) builder.collectionCover()
@@ -1290,10 +1292,10 @@ private fun ModernCarouselCard(
         val maxLogoWidthPx = remember(maxRequestCardWidth, density) {
             with(density) { (maxRequestCardWidth * 0.62f).roundToPx() }.coerceAtLeast(1)
         }
-        remember(context, effectiveLogoUrl, maxLogoWidthPx, logoHeightPx) {
+        remember(TvMotion.profile, context, effectiveLogoUrl, maxLogoWidthPx, logoHeightPx) {
             ImageRequest.Builder(context)
                 .data(effectiveLogoUrl)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .memoryCacheKey("${effectiveLogoUrl}_${maxLogoWidthPx}x${logoHeightPx}")
                 .size(width = maxLogoWidthPx, height = logoHeightPx)
                 .build()
@@ -1476,7 +1478,7 @@ private fun ModernCarouselCard(
                 var gifLoaded by remember(focusGifUrl) { mutableStateOf(false) }
                 val gifAlpha by animateFloatAsState(
                     targetValue = if (gifLoaded) 1f else 0f,
-                    animationSpec = tween(durationMillis = 200),
+                    animationSpec = tween(TvMotion.ms(200, 100)),
                     label = "gifFadeIn"
                 )
                 AsyncImage(

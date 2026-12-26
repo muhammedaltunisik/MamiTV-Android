@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -27,6 +28,7 @@ private val PLACEHOLDER_SHIMMER_COLOR_STOPS = arrayOf(
 
 @Composable
 fun rememberPlaceholderShimmerOffsetState(label: String): State<Float> {
+    if (!TvMotion.standard) return androidx.compose.runtime.rememberUpdatedState(0f)
     val shimmerTransition = rememberInfiniteTransition(label = label)
     return shimmerTransition.animateFloat(
         initialValue = -1f,

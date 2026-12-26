@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent
@@ -124,10 +125,10 @@ private fun StreamInfoContent(data: StreamInfoData) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (!data.addonLogo.isNullOrBlank()) {
                 val context = LocalContext.current
-                val addonLogoRequest = remember(context, data.addonLogo) {
+                val addonLogoRequest = remember(TvMotion.profile, context, data.addonLogo) {
                     ImageRequest.Builder(context)
                         .data(data.addonLogo)
-                        .crossfade(true)
+                        .crossfade(TvMotion.standard)
                         .build()
                 }
                 AsyncImage(

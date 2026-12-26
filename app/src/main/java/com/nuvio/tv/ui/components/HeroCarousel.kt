@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -143,7 +144,8 @@ fun HeroCarousel(
     }
 
     // Auto-advance, focused or not; each slide change restarts the interval.
-    LaunchedEffect(safeActiveIndex, items.size) {
+    LaunchedEffect(safeActiveIndex, items.size, TvMotion.profile) {
+        if (TvMotion.minimum) return@LaunchedEffect
         if (items.size <= 1) return@LaunchedEffect
         delay(AUTO_ADVANCE_INTERVAL_MS)
         // Let a long description finish scrolling before the slide is replaced.
@@ -202,7 +204,7 @@ fun HeroCarousel(
         // Crossfade between slides
         Crossfade(
             targetState = safeActiveIndex,
-            animationSpec = tween(300),
+            animationSpec = tween(TvMotion.ms(300, 120)),
             label = "heroSlide"
         ) { index ->
             val item = items.getOrNull(index) ?: return@Crossfade
@@ -281,11 +283,11 @@ private fun HeroCarouselSlide(
     }
     val logoRequestHeightPx = remember(density) { with(density) { 100.dp.roundToPx() }.coerceAtLeast(1) }
 
-    val logoModel = remember(context, item.logo, logoRequestWidthPx, logoRequestHeightPx) {
+    val logoModel = remember(TvMotion.profile, context, item.logo, logoRequestWidthPx, logoRequestHeightPx) {
         item.logo?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .size(width = logoRequestWidthPx, height = logoRequestHeightPx)
                 .build()
         }
@@ -501,11 +503,12 @@ internal fun HeroCarouselBackdrop(
         with(density) { height.roundToPx() }.coerceAtLeast(1)
     }
     val backdropUrl = item.backdropUrl
-    val backgroundModel = remember(context, backdropUrl, requestWidthPx, requestHeightPx, fullPage) {
+    val (artWidth, artHeight) = TvMotion.artwork(requestWidthPx, requestHeightPx)
+    val backgroundModel = remember(context, backdropUrl, artWidth, artHeight, requestWidthPx, requestHeightPx, fullPage) {
         ImageRequest.Builder(context)
             .data(backdropUrl)
             .crossfade(false)
-            .size(width = requestWidthPx, height = requestHeightPx)
+            .size(width = artWidth, height = artHeight)
             .apply {
                 if (fullPage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     colorSpace(ColorSpace.get(ColorSpace.Named.SRGB))

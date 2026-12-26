@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.contentTextDirection
 
@@ -54,10 +55,10 @@ fun SourceStatusFilterChip(
     val shakeOffsetPx = remember { Animatable(0f) }
     val alphaPulse = remember { Animatable(1f) }
 
-    LaunchedEffect(isError) {
+    LaunchedEffect(isError, TvMotion.profile) {
         shakeOffsetPx.snapTo(0f)
         alphaPulse.snapTo(1f)
-        if (!isError) return@LaunchedEffect
+        if (!isError || !TvMotion.standard) return@LaunchedEffect
 
         alphaPulse.animateTo(
             targetValue = 0.9f,
@@ -79,6 +80,8 @@ fun SourceStatusFilterChip(
     val textColor = when {
         isError -> NuvioTheme.colors.Error
         isFocused || isSelected -> NuvioTheme.colors.OnSecondary
+        isLoading && !TvMotion.standard -> NuvioTheme.colors.TextSecondary.copy(alpha = 0.75f)
+        !TvMotion.standard -> NuvioTheme.colors.TextPrimary
         else -> NuvioTheme.colors.TextSecondary
     }
 

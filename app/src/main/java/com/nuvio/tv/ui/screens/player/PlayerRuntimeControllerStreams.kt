@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.screens.stream.batchStreamUpdates
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -248,7 +249,7 @@ internal fun PlayerRuntimeController.loadSourceStreams(forceRefresh: Boolean) {
             forceRefresh = forceRefresh,
             priorityBingeGroup = currentStreamBingeGroup,
             contentId = contentId
-        ).collect { result ->
+        ).batchStreamUpdates().collect { result ->
             when (result) {
                 is NetworkResult.Success -> {
                     val addonStreams = StreamAutoPlaySelector.orderAddonStreams(result.data, sourceOrder, preferredServerNames)

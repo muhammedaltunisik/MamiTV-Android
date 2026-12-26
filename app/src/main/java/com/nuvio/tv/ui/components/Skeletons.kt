@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.animation.core.LinearEasing
@@ -417,6 +418,10 @@ class SkeletonShimmer internal constructor(
 @Composable
 fun rememberSkeletonShimmer(backdropAware: Boolean = false): SkeletonShimmer {
     val colors = skeletonShimmerColors(backdropAware)
+    if (!TvMotion.standard) {
+        val still = androidx.compose.runtime.rememberUpdatedState(0f)
+        return remember(colors) { SkeletonShimmer(colors, still) }
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translate = transition.animateFloat(
         initialValue = 0f,
@@ -482,6 +487,9 @@ private fun ShimmerPill(
 @Composable
 fun rememberShimmerBrush(backdropAware: Boolean = false): Brush {
     val shimmerColors = skeletonShimmerColors(backdropAware)
+    if (!TvMotion.standard) return remember(shimmerColors) {
+        androidx.compose.ui.graphics.SolidColor(shimmerColors.first())
+    }
     val transition = rememberInfiniteTransition(label = "shimmer")
     val translate by transition.animateFloat(
         initialValue = 0f,

@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioMotion
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -365,8 +366,9 @@ internal fun ModernHeroMediaLayer(
     } else {
         displayedBackdropRef[0]
     }
+    val (artWidth, artHeight) = TvMotion.artwork(requestWidthPx, requestHeightPx)
     val imageModel = remember(
-        localContext,
+        localContext, artWidth, artHeight,
         displayedBackdrop,
         requestWidthPx,
         requestHeightPx
@@ -374,7 +376,7 @@ internal fun ModernHeroMediaLayer(
         displayedBackdrop?.let { rawUrl ->
             ImageRequest.Builder(localContext)
                 .data(rawUrl)
-                .size(width = requestWidthPx, height = requestHeightPx)
+                .size(width = artWidth, height = artHeight)
                 .build()
         }
     }
@@ -406,12 +408,12 @@ internal fun ModernHeroMediaLayer(
     LaunchedEffect(shouldPlay && trailerRendered) {
         if (shouldPlay && trailerRendered) {
             trailerBackdrop = displayedBackdrop
-            transitionProgressState.animateTo(1f, tween(durationMillis = 480))
+            transitionProgressState.animateTo(1f, tween(TvMotion.ms(480, 150)))
             return@LaunchedEffect
         }
         if (transitionProgressState.value == 0f) return@LaunchedEffect
         if (backgroundTrailerController == null) {
-            transitionProgressState.animateTo(0f, tween(durationMillis = 480))
+            transitionProgressState.animateTo(0f, tween(TvMotion.ms(480, 150)))
             return@LaunchedEffect
         }
         releasingTrailer = true
@@ -706,11 +708,11 @@ private fun HeroTitleContent(
     val logoMaxWidthPx = remember(density) { with(density) { 220.dp.roundToPx() } }
     val logoHeightPx = remember(density) { with(density) { 100.dp.roundToPx() } }
 
-    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx) {
+    val logoModel = remember(TvMotion.profile, context, preview.logo, logoMaxWidthPx, logoHeightPx) {
         preview.logo?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(TvMotion.standard)
                 .size(width = logoMaxWidthPx, height = logoHeightPx)
                 .build()
         }
@@ -720,7 +722,7 @@ private fun HeroTitleContent(
     val trailerPlayingValue by remember { derivedStateOf { latestTrailerPlaying.value() } }
     val metaAlpha by animateFloatAsState(
         targetValue = if (trailerPlayingValue) 0f else 1f,
-        animationSpec = tween(durationMillis = 480),
+        animationSpec = tween(TvMotion.ms(480, 150)),
         label = "heroMetaFade"
     )
     val scaledTitleStyle = remember(headlineLarge, titleScale) {

@@ -5,6 +5,7 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.isRtlLayout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -878,10 +879,10 @@ private fun EpisodeItem(
         ) {
             // Thumbnail with episode badge
             val context = LocalContext.current
-            val thumbnailRequest = remember(context, episode.thumbnail, shouldBlur) {
+            val thumbnailRequest = remember(TvMotion.profile, context, episode.thumbnail, shouldBlur) {
                 ImageRequest.Builder(context)
                     .data(episode.thumbnail)
-                    .crossfade(true)
+                    .crossfade(TvMotion.standard)
                     .apply {
                         if (shouldBlur) {
                             transformations(com.nuvio.tv.ui.util.BlurTransformation())

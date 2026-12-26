@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.foundation.MarqueeSpacing
@@ -111,7 +112,7 @@ fun StreamBadgeChips(
     val sizeBytes = fileSizeBytes.takeIf { showFileSizeBadge }
     if (imageBadges.isEmpty() && labelBadges.isEmpty() && sizeBytes == null) return
 
-    val chipAlpha = if (animate) {
+    val chipAlpha = if (animate && TvMotion.standard) {
         val alpha = remember { androidx.compose.animation.core.Animatable(0f) }
         androidx.compose.runtime.LaunchedEffect(Unit) {
             alpha.animateTo(1f, animationSpec = androidx.compose.animation.core.tween(200))

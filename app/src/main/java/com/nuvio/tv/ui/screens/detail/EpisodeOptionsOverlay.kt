@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.towardEnd
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
@@ -724,7 +725,7 @@ internal fun episodeOverlayBackdropRequest(
         .data(url)
         .memoryCacheKey(cacheKey)
         .diskCacheKey(url)
-        .crossfade(true)
+        .crossfade(TvMotion.standard)
         .size(width = widthPx, height = heightPx)
         .apply {
             // The decode size above already shrinks the backdrop for blurring.

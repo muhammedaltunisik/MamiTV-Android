@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.content.Context
@@ -100,7 +101,7 @@ internal fun ClassicFocusGradientBackdrop(
                 return@collectLatest
             }
 
-            delay(CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS)
+            delay(if (TvMotion.standard) CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS else 250L)
 
             val color = colorCache[artwork] ?: run {
                 var resolved = resolveArtworkColor(context, artwork, fallbackColor)

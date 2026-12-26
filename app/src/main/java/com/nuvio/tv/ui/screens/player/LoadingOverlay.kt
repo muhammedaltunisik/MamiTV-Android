@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.theme.NuvioMotion
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -67,18 +68,18 @@ fun LoadingOverlay(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(animationSpec = tween(250)),
-        exit = fadeOut(animationSpec = tween(200)),
+        enter = fadeIn(animationSpec = tween(TvMotion.ms(250))),
+        exit = fadeOut(animationSpec = tween(TvMotion.ms(200))),
         modifier = modifier
     ) {
         val context = LocalContext.current
         val logoAlpha by animateFloatAsState(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 700, delayMillis = 400, easing = LinearEasing),
+            animationSpec = tween(durationMillis = TvMotion.ms(700), delayMillis = TvMotion.ms(400, 0), easing = LinearEasing),
             label = "loadingLogoAlpha"
         )
         val infiniteTransition = rememberInfiniteTransition(label = "loadingLogoPulse")
-        val logoScale by infiniteTransition.animateFloat(
+        val logoScale by if (!TvMotion.standard) androidx.compose.runtime.rememberUpdatedState(1f) else infiniteTransition.animateFloat(
             initialValue = 1f,
             targetValue = 1.04f,
             animationSpec = infiniteRepeatable(
@@ -87,19 +88,19 @@ fun LoadingOverlay(
             ),
             label = "loadingLogoScale"
         )
-        val backdropRequest = remember(context, backdropUrl) {
+        val backdropRequest = remember(TvMotion.profile, context, backdropUrl) {
             backdropUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
+                    .crossfade(TvMotion.standard)
                     .build()
             }
         }
-        val logoRequest = remember(context, logoUrl) {
+        val logoRequest = remember(TvMotion.profile, context, logoUrl) {
             logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
                 ImageRequest.Builder(context)
                     .data(url)
-                    .crossfade(true)
+                    .crossfade(TvMotion.standard)
                     .build()
             }
         }
@@ -240,7 +241,7 @@ fun LoadingOverlay(
                     ) {
                         Crossfade(
                             targetState = message?.takeIf { it.isNotBlank() },
-                            animationSpec = tween(durationMillis = 260),
+                            animationSpec = tween(TvMotion.ms(260)),
                             label = "loadingMessageCrossfade",
                             modifier = Modifier
                                 .fillMaxWidth()
