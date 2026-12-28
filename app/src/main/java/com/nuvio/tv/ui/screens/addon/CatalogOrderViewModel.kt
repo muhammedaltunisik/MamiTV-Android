@@ -44,6 +44,7 @@ class CatalogOrderViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(CatalogOrderUiState())
     val uiState: StateFlow<CatalogOrderUiState> = _uiState.asStateFlow()
+    private var legacyKeys = emptyMap<String, String?>()
     private var persistedDisabledKeys: Set<String> = emptySet()
     private var persistedItemsCache: List<CatalogOrderItem> = emptyList()
     private var draftOrderKeys: List<String>? = null
@@ -343,7 +344,9 @@ class CatalogOrderViewModel @Inject constructor(
 
     fun toggleCatalogEnabled(disableKey: String) {
         val updatedDisabled = persistedDisabledKeys.toMutableSet().apply {
-            if (disableKey in this) remove(disableKey) else add(disableKey)
+            val wasDisabled = remove(disableKey)
+            val legacyDisabled = legacyKeys[disableKey]?.let { remove(it) } == true
+            if (!wasDisabled && !legacyDisabled) add(disableKey)
         }
         persistedDisabledKeys = updatedDisabled
         viewModelScope.launch {
@@ -446,6 +449,7 @@ class CatalogOrderViewModel @Inject constructor(
         followAddonsOrder: Boolean = false
     ): List<CatalogOrderItem> {
         val defaultEntries = buildDefaultCatalogEntries(addons)
+        legacyKeys = defaultEntries.associate { it.disableKey to it.legacyDisableKey }
         val collectionEntries = collections.map { collection ->
             CatalogOrderEntry(
                 key = "collection_${collection.id}",

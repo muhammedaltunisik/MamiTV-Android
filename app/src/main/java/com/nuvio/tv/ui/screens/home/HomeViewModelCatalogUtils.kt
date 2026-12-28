@@ -418,6 +418,8 @@ internal fun collectHomeCatalogsToLoad(
                     val key = catalogRowLegacyKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
                     key in heroCatalogKeys &&
                         key !in alreadyLoadingKeys &&
+                        !isHomeCatalogDisabled(disabledHomeCatalogKeys, addon.baseUrl, addon.id,
+                            catalog.apiType, catalog.id, catalog.name) &&
                         catalog.isHomeRequestEligible()
                 }
                 .map { catalog -> addon to catalog }
@@ -434,23 +436,15 @@ internal fun splitEagerHomeCatalogs(
     heroCatalogKeys: Set<String>,
     homeLayout: HomeLayout,
     eagerCount: Int = HOME_EAGER_CATALOG_COUNT,
-    gridEagerLimit: Int? = null
 ): Pair<List<Pair<Addon, CatalogDescriptor>>, List<Pair<Addon, CatalogDescriptor>>> {
-    return if (homeLayout == HomeLayout.GRID) {
-        if (gridEagerLimit != null) {
-            catalogsToLoad.take(gridEagerLimit) to catalogsToLoad.drop(gridEagerLimit)
-        } else {
-            catalogsToLoad to emptyList()
+    // All layouts use the same window. Explicit hero sources are also visible at startup.
+    return catalogsToLoad.withIndex()
+        .partition { (index, entry) ->
+            val (addon, catalog) = entry
+            index < eagerCount ||
+                catalogRowLegacyKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id) in heroCatalogKeys
         }
-    } else {
-        catalogsToLoad.withIndex()
-            .partition { (index, entry) ->
-                val (addon, catalog) = entry
-                index < eagerCount ||
-                    catalogRowLegacyKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id) in heroCatalogKeys
-            }
-            .let { (eager, lazy) -> eager.map { it.value } to lazy.map { it.value } }
-    }
+        .let { (eager, lazy) -> eager.map { it.value } to lazy.map { it.value } }
 }
 
 internal fun CatalogDescriptor.shouldShowOnHome(): Boolean {

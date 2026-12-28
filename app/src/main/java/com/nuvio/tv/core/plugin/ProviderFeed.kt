@@ -61,7 +61,7 @@ internal object ProviderFeed {
         AlertDialog.Builder(activity)
             .setTitle("GitHub yayın kaynakları")
             .setMessage("$source  ·  $count kanal\n$extraCatalogs GitHub arama kataloğu\n" +
-                "Aynı anda en fazla $limit yayın sağlayıcısı. Varsa “Diğer kaynaklarda ara” ile devam et.\n\n" +
+                "(Aynı anda en fazla $limit sağlayıcı taranır. Kalanlar için “Diğer kaynaklarda ara” seçeneğini kullan.)\n\n" +
                 lines.joinToString("\n"))
             .setPositiveButton("Kapat", null)
             .setNegativeButton("Yenile") { _, _ ->
@@ -95,14 +95,24 @@ internal object ProviderFeed {
         val pair = android.widget.Button(activity).apply { text = "Telefonla kur (QR)" }
         val form = android.widget.LinearLayout(activity).apply {
             orientation = android.widget.LinearLayout.VERTICAL
+            fun explain(hint: String) {
+                addView(android.widget.TextView(activity).apply {
+                    text = "($hint)"
+                    textSize = 13f
+                })
+            }
             addView(pair)
+            explain("Aynı ağdaki telefondan bilgileri gönder, TV’de onayla.")
             addView(input)
+            explain("Tam bağlantı yerine kullanıcı/depo yaz.")
             addView(secret)
+            explain("Yalnız bu depoyu okuyabilen erişim anahtarını gir.")
         }
         val dialog = AlertDialog.Builder(activity)
             .setTitle("GitHub yayın kaynakları")
             .setMessage("Telefonla aktar veya depo ve anahtarı elle gir. Yalnızca okuma yetkisi ver.")
-            .setView(form).setNegativeButton("Vazgeç", null)
+            .setView(android.widget.ScrollView(activity).apply { addView(form) })
+            .setNegativeButton("Vazgeç", null)
             .setNeutralButton("Anahtarı sil") { _, _ -> store.edit().remove("token").apply() }
             .setPositiveButton("Kaydet", null).show()
         dialog.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -241,7 +251,13 @@ internal object ProviderFeed {
         val repo = store.getString("repo", DEFAULT).orEmpty()
         if (repo.isBlank()) return false
         val file = guideFile(context) ?: return false
-        if (System.currentTimeMillis() - file.lastModified() in 0L..21600000L) return false
+        val tagKey = "etag-${file.name}"
+        val checkedKey = "checked-${file.name}"
+        val present = file.isFile && file.length() > 0
+        val checked = maxOf(file.lastModified(), store.getLong(checkedKey, 0L))
+        if (present && System.currentTimeMillis() - checked in 0L..21600000L) return false
+        val tag = if (present) store.getString(tagKey, null) else null
+        var newTag: String?
         val tmp = java.io.File.createTempFile("epg", ".part", context.cacheDir)
         try {
             val conn = URL("https://api.github.com/repos/$repo/contents/guide.zip?ref=main")
@@ -252,6 +268,12 @@ internal object ProviderFeed {
                 conn.connectTimeout = 5000
                 conn.readTimeout = 10000
                 conn.instanceFollowRedirects = false
+                if (tag != null) conn.setRequestProperty("If-None-Match", tag)
+                if (conn.responseCode == 304 && tag != null && file.isFile) {
+                    store.edit().putLong(checkedKey, System.currentTimeMillis()).apply()
+                    return false
+                }
+                newTag = conn.getHeaderField("ETag")
                 require(conn.responseCode == 200)
                 conn.inputStream.use { input ->
                     tmp.outputStream().use { out ->
@@ -294,7 +316,9 @@ internal object ProviderFeed {
                 }
                 require(schedules > 0)
             }
-            return file == guideFile(context) && tmp.renameTo(file)
+            if (file != guideFile(context) || !tmp.renameTo(file)) return false
+            store.edit().putString(tagKey, newTag).putLong(checkedKey, System.currentTimeMillis()).apply()
+            return true
         } finally { tmp.delete() }
     }
 

@@ -30,10 +30,36 @@ internal class LiveStore(context: Context) {
     val visible = ordered.filterNot { it.id in hidden }.ifEmpty { hidden.clear(); ordered }
     val numbers = ordered.indices.filter { ordered[it].id !in hidden }.map { it + 1 }.toIntArray()
     val favorites = prefs.getStringSet("stars", emptySet()).orEmpty().toMutableSet()
+    private val locks = mutableMapOf<String, Int>()
+
+    fun lockedSource(index: Int) = locks[visible[index].id]
+
+    fun lock(index: Int, position: Int?) {
+        val channel = visible[index]
+        val key = "lock:${channel.id}"
+        if (position == null) {
+            locks.remove(channel.id)
+            prefs.edit().remove(key).apply()
+        } else {
+            locks[channel.id] = position
+            prefs.edit().putString(key, sourceId(channel.urls[position])).apply()
+        }
+    }
 
     init {
         if (feed != null) {
             val valid = all.mapTo(hashSetOf()) { it.id }
+            val saved = prefs.all.filterKeys { it.startsWith("lock:") }
+            if (saved.isNotEmpty()) {
+                val byId = all.associateBy { it.id }
+                val edit = prefs.edit()
+                for ((key, hash) in saved) {
+                    val id = key.removePrefix("lock:")
+                    val pos = byId[id]?.urls?.indexOfFirst { sourceId(it) == hash } ?: -1
+                    if (pos >= 0) locks[id] = pos else edit.remove(key)
+                }
+                edit.apply()
+            }
             val recent = prefs.ids("recent")
             if (recent.any { it !in valid }) prefs.saveIds("recent", recent.filter { it in valid })
         }

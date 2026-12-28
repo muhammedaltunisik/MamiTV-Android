@@ -20,6 +20,8 @@ internal class TvGuide(private val context: Context) {
 
     fun cached(name: String): Schedule? = cache.get(name)
 
+    fun invalidate() = cache.evictAll()
+
     // Called only from the IO dispatcher. No playback or network operations here.
     @Synchronized
     fun read(names: List<String>): Map<String, Schedule> {

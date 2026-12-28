@@ -25,8 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
-internal const val HOME_EAGER_CATALOG_COUNT = 4
-private const val GRID_PREFETCH_CAP = 12
+internal const val HOME_EAGER_CATALOG_COUNT = 3
 private const val PREFETCH_ADDONS_TIMEOUT_MS = 1_500L
 
 internal fun selectEagerHomeCatalogs(
@@ -45,10 +44,9 @@ internal fun selectEagerHomeCatalogs(
         catalogsToLoad = catalogsToLoad,
         heroCatalogKeys = heroCatalogKeys,
         homeLayout = homeLayout,
-        eagerCount = eagerCount,
-        gridEagerLimit = GRID_PREFETCH_CAP
+        eagerCount = eagerCount
     )
-    return eagerHomeCatalogs + heroOnlyCatalogs
+    return (eagerHomeCatalogs + heroOnlyCatalogs).take(eagerCount)
 }
 
 @Singleton
@@ -82,6 +80,9 @@ class HomeCatalogPrefetcher @Inject constructor(
                 }
                 if (profileManager.activeProfileId.value != activeProfileAtStart) return@launch
 
+                // Custom order is resolved in the ViewModel. Never prefetch the wrong rows.
+                if (!layoutPreferenceDataStore.followAddonsOrder.first() &&
+                    layoutPreferenceDataStore.homeCatalogOrderKeys.first().isNotEmpty()) return@launch
                 val eagerCatalogs = selectEagerHomeCatalogs(
                     addons = addons,
                     disabledHomeCatalogKeys = disabledKeys,

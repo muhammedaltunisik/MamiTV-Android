@@ -120,7 +120,8 @@ fun GridHomeContent(
     catalogSeeAllLabel: String? = null,
     onSaveGridFocusState: (Int, Int, String?) -> Unit,
     onFocusedRowKeyChanged: (String?) -> Unit = {},
-    scrollToTopTrigger: Int = 0
+    scrollToTopTrigger: Int = 0,
+    onRequestLazyCatalogLoad: (String) -> Unit = {}
 ) {
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = gridFocusState.verticalScrollIndex,
@@ -194,6 +195,18 @@ fun GridHomeContent(
 
     // Offset for section indices: pre-items + continue watching item (if present)
     val gridItems = uiState.gridItems
+    // Grid skips placeholders. Request the next window only near the last loaded cards.
+    val nextKey = uiState.homeRows.firstNotNullOfOrNull { (it as? HomeRow.PlaceholderCatalog)?.catalogKey }
+    LaunchedEffect(gridState, nextKey, gridItems.size) {
+        val key = nextKey ?: return@LaunchedEffect
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            gridItems.isEmpty() || (last >= 0 && last >= layout.totalItemsCount - 12)
+        }.collect { nearEnd ->
+            if (nearEnd) onRequestLazyCatalogLoad(key)
+        }
+    }
     val continueWatchingItems = remember(
         uiState.continueWatchingEnabled,
         uiState.continueWatchingItems,

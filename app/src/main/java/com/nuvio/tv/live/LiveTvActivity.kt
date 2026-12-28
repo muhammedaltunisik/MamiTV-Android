@@ -52,6 +52,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
     private var exhausted = false
     private lateinit var sourceHint: TextView
+    private lateinit var panelHint: TextView
     private var tryingOtherFormat = false
     private var awaitingFrame = false
     private var switching = false
@@ -84,6 +85,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun initialSource(index: Int): Int {
+        store.lockedSource(index)?.let { return it }
         val preferred = preferredSource(index)
         if (!prefs.getBoolean("auto", true) || !prefs.getBoolean("cool", true)) return preferred
         val urls = channels[index].urls
@@ -96,6 +98,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun preferredSource(index: Int): Int {
+        store.lockedSource(index)?.let { return it }
         val channel = channels[index]
         val key = "source:${channel.id}"
         if (!prefs.getBoolean("remember", true)) return 0
@@ -108,10 +111,138 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
 
     private fun cycleSource() {
         val channel = channels[cursor]
-        if (channel.urls.size < 2) return notifyUser("Tek kaynak")
         val from = if (cursor == target) sourceIndex else preferredSource(cursor)
+        val locked = store.lockedSource(cursor) != null
+        if (locked) {
+            store.lock(cursor, null)
+            notifyUser("Kaynak kilidi kaldırıldı")
+        }
+        if (channel.urls.size < 2) {
+            if (locked && cursor == target) select(cursor, 0, keepPanel = panel.isShown)
+            else if (locked && panel.isShown) drawPanel()
+            else if (!locked) notifyUser("Tek kaynak")
+            return
+        }
         val next = (from + 1) % channel.urls.size
         select(cursor, 100, manualSource = next)
+    }
+
+    private var temporary = false
+    // Only during an explicit search after removing a lock.
+    private var failedLock: Int? = null
+    private var recovering = false
+    private var lockDialog: android.app.Dialog? = null
+    private fun protectedSource() = !temporary && store.lockedSource(target) == sourceIndex
+
+    internal fun lockHelp(): String {
+        val index = if (panel.isShown) cursor else target
+        val channel = channels.getOrNull(index) ?: return "Kanal seçilmedi."
+        val locked = store.lockedSource(index)
+        val state = when {
+            locked == null -> "Kilit yok. Normal kaynak ayarları geçerli."
+            index == target && temporary -> "Geçici kaynak ${sourceIndex + 1}. Kilitli kaynak ${locked + 1}."
+            else -> "Kaynak ${locked + 1}/${channel.urls.size} kilitli."
+        }
+        return "${channel.name}   ·   $state"
+    }
+
+    private fun toggleLock(index: Int) {
+        val position = if (index == target) sourceIndex else preferredSource(index)
+        val lock = store.lockedSource(index) == null
+        if (lock && channels[index].urls.size < 2) return notifyUser("Tek kaynak")
+        store.lock(index, if (lock) position else null)
+        if (index == target) {
+            temporary = false
+            failedLock = null
+            cancelRecovery()
+            tried = 0
+            retries = 0
+            handler.removeCallbacks(watchdog)
+            handler.removeCallbacks(audioTimeout)
+            when {
+                switching || exhausted -> select(index, 0, manualSource = position, keepPanel = panel.isShown)
+                lock -> {
+                    if (awaitingFrame || player?.playbackState == Player.STATE_BUFFERING ||
+                        (!audioStarted && prefs.getBoolean("audioCheck", true))) beginRecovery()
+                }
+                else -> {
+                    // Unlock in place: keep a playing stream and restore the normal error timers.
+                    if (awaitingFrame) handler.postDelayed(watchdog, prefs.getInt("videoWait", 10) * 1000L)
+                    else if (player?.playbackState == Player.STATE_BUFFERING) handler.postDelayed(watchdog, 12000L)
+                    updateAudioTimeout()
+                }
+            }
+        }
+        notifyUser(if (lock) "Kaynak kilitlendi" else "Kilit kaldırıldı · Normal kaynak ayarları geçerli")
+        showInfo()
+    }
+
+    // One deadline for the entire outage. Repeated errors and prepare() must not extend it.
+    private val retryLocked = Runnable {
+        if (recovering && protectedSource() && current == target && player != null) {
+            switching = true
+            player?.stop()
+            play()
+        }
+    }
+    private val lockedDeadline = Runnable {
+        if (!recovering || !protectedSource() || current != target || player == null) return@Runnable
+        cancelRecovery()
+        switching = true
+        exhausted = true
+        cancelHistory()
+        player?.stop()
+        message = "Kilitli yayın açılamadı   ·   → Tekrar dene"
+        showInfo()
+        val canSearch = channels[target].urls.size > 1
+        lockDialog = settings.menu(
+            if (canSearch) "🔒 Yayın açılmadı. Alternatif aransın mı?" else "Kilitli yayın açılamadı",
+            if (canSearch) 3 else 1,
+            openedAt = SystemClock.uptimeMillis(),
+            label = {
+                when (it) {
+                    0 -> "Tekrar dene"
+                    1 -> "Geçici olarak alternatif ara"
+                    else -> "Kilidi kaldır ve alternatif ara"
+                }
+            }
+        ) { choice ->
+            if (choice == 0) select(target, 0)
+            else {
+                val failed = sourceIndex
+                temporary = choice == 1
+                if (!temporary) store.lock(target, null)
+                select(target, 0, manualSource = (failed + 1) % channels[target].urls.size,
+                    skipFailedLock = if (temporary) null else failed)
+            }
+        }
+    }
+
+    private fun cancelRecovery() {
+        recovering = false
+        handler.removeCallbacks(retryLocked)
+        handler.removeCallbacks(lockedDeadline)
+        lockDialog?.dismiss()
+        lockDialog = null
+    }
+
+    private fun beginRecovery() {
+        if (recovering || exhausted || current != target || !protectedSource()) return
+        recovering = true
+        handler.removeCallbacks(watchdog)
+        handler.removeCallbacks(audioTimeout)
+        handler.postDelayed(retryLocked, 5000L)
+        handler.postDelayed(retryLocked, 12000L)
+        handler.postDelayed(lockedDeadline, prefs.getInt("lockWait", 25).coerceIn(15, 60) * 1000L)
+    }
+
+    private fun checkRecovery() {
+        if (recovering && !switching && !awaitingFrame && player?.isPlaying == true &&
+            (audioStarted || !prefs.getBoolean("audioCheck", true))) {
+            cancelRecovery()
+            message = ""
+            showInfo()
+        }
     }
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
@@ -176,15 +307,16 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         root.setBackgroundColor(Color.BLACK)
         video = PlayerView(this).apply {
             useController = false
-            setKeepContentOnPlayerReset(true)
+            setKeepContentOnPlayerReset(false)
+            setShutterBackgroundColor(Color.BLACK)
         }
         root.addView(video, -1, -1)
         info = column()
         title = label(24f).apply { setTypeface(typeface, 1) }
         status = label(14f, palette.muted)
         info.addView(title)
-        program = label(17f)
-        following = label(14f, palette.muted)
+        program = label(17f).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
+        following = label(14f, palette.muted).apply { ellipsize = android.text.TextUtils.TruncateAt.END }
         progress = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(palette.ring)
@@ -210,9 +342,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
         sourceHint = label(14f, palette.ring)
         panel.addView(sourceHint, -1, dp(30))
-        panel.addView(label(13f, palette.muted).apply {
-            text = "OK  Seç    Uzun OK  ★    ←  Kapat"
-        }, -1, dp(36))
+        panelHint = label(13f, palette.muted)
+        panel.addView(panelHint, -1, dp(36))
         panel.visibility = View.GONE
         root.addView(panel, FrameLayout.LayoutParams(dp(365), -2, Gravity.CENTER_VERTICAL or Gravity.START).apply {
             marginStart = dp(26)
@@ -316,6 +447,9 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
                 confirmPlayback()
             }
         })
+        temporary = false
+        failedLock = null
+        store.lockedSource(target)?.let { sourceIndex = it }
         tried = 0
         retries = 0
         exhausted = false
@@ -331,6 +465,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
 
     // Do not decode video while the film catalogue is doing its first composition.
     internal fun releasePlayback() {
+        zapKeys.reset()
+        cancelRecovery()
         guideJob?.cancel()
         updateJob?.cancel()
         cancelHistory()
@@ -370,13 +506,15 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             item.setMimeType(if (url.substringBefore('?').endsWith(".m3u8", true))
                 MimeTypes.VIDEO_MP2T else MimeTypes.APPLICATION_M3U8)
         }
-        handler.postDelayed(watchdog, prefs.getInt("videoWait", 10) * 1000L)
+        if (protectedSource()) beginRecovery()
+        else handler.postDelayed(watchdog, prefs.getInt("videoWait", 10) * 1000L)
         exo.setMediaSource(sources.createMediaSource(item.build()))
         exo.prepare()
         exo.play()
     }
 
     private fun firstFrame() {
+        video.foreground = null
         firstFrameMs = SystemClock.elapsedRealtime() - started
         awaitingFrame = false
         handler.removeCallbacks(watchdog)
@@ -384,15 +522,18 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         message = ""
         showInfo()
         if (audioStarted) confirmPlayback() else updateAudioTimeout()
+        checkRecovery()
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying) checkRecovery()
         updateAudioTimeout()
         scheduleHistory()
     }
 
     private fun updateAudioTimeout() {
         handler.removeCallbacks(audioTimeout)
+        if (protectedSource()) return
         // Do not charge buffering or paused time against the audio startup grace period.
         if (!switching && !awaitingFrame && !audioStarted && player?.isPlaying == true) {
             if (prefs.getBoolean("audioCheck", true)) {
@@ -402,15 +543,17 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun confirmPlayback() {
+        checkRecovery()
         if (confirmed || awaitingFrame || !audioStarted) return
         confirmed = true
+        failedLock = null
         handler.removeCallbacks(audioTimeout)
         val channel = channels[current]
         val key = "source:${channel.id}"
         val edit = prefs.edit().putString("channel", channel.id)
         cooldown.remove(channel.urls[sourceIndex])
         scheduleHistory()
-        if (channel.urls.size > 1 && prefs.getBoolean("remember", true)) {
+        if (!temporary && channel.urls.size > 1 && prefs.getBoolean("remember", true)) {
             val id = sourceId(channel.urls[sourceIndex])
             if (prefs.getString(key, null) != id) edit.putString(key, id)
         }
@@ -428,6 +571,10 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         when (playbackState) {
             Player.STATE_ENDED -> failSource()
             Player.STATE_BUFFERING -> if (!awaitingFrame) {
+                if (protectedSource()) {
+                    beginRecovery()
+                    return
+                }
                 handler.removeCallbacks(watchdog)
                 handler.postDelayed(watchdog, 12000)
             }
@@ -449,6 +596,15 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
 
     private fun failSource() {
         if (current != target || switching) return
+        if (protectedSource()) {
+            beginRecovery()
+            switching = true
+            cancelHistory()
+            player?.stop()
+            message = "Kilitli yayına yeniden bağlanılıyor…"
+            showInfo()
+            return
+        }
         switching = true
         handler.removeCallbacks(audioTimeout)
         handler.removeCallbacks(tune)
@@ -458,7 +614,9 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         cancelHistory()
         val urls = channels[current].urls
         val now = SystemClock.elapsedRealtime()
-        val auto = prefs.getBoolean("auto", true)
+        val searching = temporary || failedLock != null
+        val excluded = if (temporary) store.lockedSource(target) else failedLock
+        val auto = searching || prefs.getBoolean("auto", true)
         val cool = prefs.getBoolean("cool", true)
         if (cool) {
             cooldown.entries.removeAll { it.value <= now }
@@ -466,7 +624,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
         tried = tried or (1 shl sourceIndex)
         val next = if (auto) (1 until urls.size).map { (sourceIndex + it) % urls.size }.firstOrNull {
-            (tried and (1 shl it)) == 0 && (!cool || retries > 0 || (cooldown[urls[it]] ?: 0L) <= now)
+            it != excluded && (tried and (1 shl it)) == 0 &&
+                (searching || !cool || retries > 0 || (cooldown[urls[it]] ?: 0L) <= now)
         } else null
         if (next != null) {
             sourceIndex = next
@@ -475,7 +634,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         } else if (retries == 0) {
             retries = 1
             tried = 0
-            if (auto) sourceIndex = (sourceIndex + 1) % urls.size
+            if (auto && !searching) sourceIndex = (sourceIndex + 1) % urls.size
             message = "Yeniden bağlanılıyor…"
             handler.postDelayed(tune, 1200)
         } else {
@@ -550,13 +709,12 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         val exo = player ?: return
         val v = exo.videoFormat
         val a = exo.audioFormat
-        val channel = channels[target]
         val data = listOf(
             "Görüntü    ${v?.width ?: "—"} × ${v?.height ?: "—"}    ${v?.frameRate?.takeIf { it > 0 } ?: "—"} FPS",
             "Video    ${v?.sampleMimeType ?: "—"}",
             "Ses    ${a?.sampleMimeType ?: "—"}",
             "Ses çözücü    $decoder",
-            "Kaynak    ${sourceIndex+1}/${channel.urls.size}",
+            sourceLabel(target, sourceIndex),
             "İlk görüntü    " + if (firstFrameMs > 0) "$firstFrameMs ms" else "Bekleniyor",
             if (confirmed) "Ses ve görüntü başladı" else "Yayın henüz doğrulanmadı"
         )
@@ -564,6 +722,10 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun action(code: Int) {
+        if (code == 13) {
+            toggleLock(if (panel.isShown) cursor else target)
+            return
+        }
         if (code == 11) {
             toggleStar()
             return
@@ -576,7 +738,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             3 -> openPanel(false)
             4 -> {
                 cursor = target
-                if (channels[target].urls.size > 1) cycleSource() else notifyUser("Tek kaynak")
+                cycleSource()
             }
             5 -> sleepMenu()
             6 -> select(previous, 0)
@@ -588,8 +750,15 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     }
 
     private fun toolsMenu(openedAt: Long = -1000L) {
-        val codes = listOf(2, 3, 0, 1, 4, 5, 7, 8, 12)
-        settings.menu("Canlı TV", codes.size, openedAt = openedAt, label = { LiveSettings.actions[codes[it]] }) { action(codes[it]) }
+        val codes = listOf(2, 11, 3, 13, 4, 0, 1, 5, 7, 8, 12)
+        settings.menu("Canlı TV", codes.size, openedAt = openedAt, label = {
+            when (val code = codes[it]) {
+                11 -> if (favorite(if (panel.isShown) cursor else target)) "Favorilerden çıkar" else "Favorilere ekle"
+                13 -> if (store.lockedSource(if (panel.isShown) cursor else target) != null)
+                    "Kaynak kilidini kaldır" else "Kaynağı kilitle"
+                else -> LiveSettings.actions[code]
+            }
+        }) { action(codes[it]) }
     }
 
     private fun favorite(i: Int) = channels[i].id in store.favorites
@@ -627,7 +796,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             cursor = step(cursor, 1, true)
             if (!favorite(cursor)) {
                 starred = false
-                notifyUser("Favori eklemek için listede OK tuşunu basılı tut")
+                notifyUser("Favori eklemek için yayın ekranında OK tuşunu basılı tut")
             }
         }
         drawPanel()
@@ -667,46 +836,92 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
     }
 
+    private fun bindBanner(schedule: TvGuide.Schedule?, epg: Boolean, logos: Boolean) {
+        applyLogo(title, if (logos) schedule?.logo else null)
+        val now = System.currentTimeMillis() / 1000
+        val live = if (epg) schedule?.current(now) else null
+        val next = if (epg) schedule?.programs?.firstOrNull { it.start >= (live?.end ?: now) } else null
+        val empty = if (epg) View.INVISIBLE else View.GONE
+        program.visibility = if (live != null) View.VISIBLE else empty
+        progress.visibility = program.visibility
+        following.visibility = if (next != null) View.VISIBLE else empty
+        if (live == null && next == null) return
+        val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        fun time(t: Long) = clock.format(java.util.Date(t * 1000))
+        if (live != null) {
+            val minutes = (live.end - now + 59) / 60
+            program.text = "${time(live.start)} – ${time(live.end)}   ·   $minutes dk kaldı   ·   ${live.title}"
+            progress.progress = ((now - live.start) * 100 / (live.end - live.start)).toInt()
+        }
+        if (next != null) following.text = "Sırada   ${time(next.start)}    ${next.title}"
+    }
+
+    private fun neighbors(index: Int): List<String> {
+        val onlyStars = prefs.getBoolean("favoritesOnly", false)
+        var before = index
+        var after = index
+        return buildList {
+            repeat(3) {
+                before = step(before, -1, onlyStars)
+                after = step(after, 1, onlyStars)
+                add(channels[before].name)
+                add(channels[after].name)
+            }
+        }.distinct()
+    }
+
+    private suspend fun loadGuide(names: List<String>) {
+        if (names.none { guide.cached(it) == null }) return
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { guide.read(names) }
+        }
+    }
+
     private fun renderGuide() {
         guideJob?.cancel()
         val epg = prefs.getBoolean("epg", true)
         val logos = prefs.getBoolean("logos", true)
-        if (!epg && !logos) return
-        val listing = panel.isShown
-        if (!listing && (info.visibility != View.VISIBLE || digits.isNotEmpty())) return
-        val views = if (listing) rows.filter { it.visibility == View.VISIBLE } else listOf(title)
-        val names = views.map { it.tag as? String ?: return }
-        guideJob = lifecycleScope.launch {
-            if (!listing) kotlinx.coroutines.delay(100)
-            val schedules = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { guide.read(names) }.getOrDefault(emptyMap())
-            }
-            val now = System.currentTimeMillis() / 1000
-            views.forEachIndexed { i, view ->
-                val schedule = schedules[names[i]] ?: return@forEachIndexed
-                if (logos) applyLogo(view, schedule.logo)
-                if (!epg) return@forEachIndexed
-                val live = schedule.current(now)
-                if (listing) {
-                    bindProgram(view, view.text.toString().substringBefore('\n'), live)
-                } else {
-                    val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                    fun time(t: Long) = clock.format(java.util.Date(t * 1000))
-                    if (live != null) {
-                        program.text = "${time(live.start)} – ${time(live.end)}    ${live.title}"
-                        program.visibility = View.VISIBLE
-                        progress.progress = ((now - live.start) * 100 / (live.end - live.start)).toInt()
-                        progress.visibility = View.VISIBLE
-                    }
-                    schedule.programs.firstOrNull { it.start >= (live?.end ?: now) }?.let {
-                        following.text = "Sırada   ${time(it.start)}    ${it.title}"
-                        following.visibility = View.VISIBLE
-                    }
+        if (panel.isShown) {
+            if (!epg && !logos) return
+            val views = rows.filter { it.visibility == View.VISIBLE }
+            val names = views.map { it.tag as? String ?: return }
+            guideJob = lifecycleScope.launch {
+                loadGuide(names)
+                val now = System.currentTimeMillis() / 1000
+                views.forEachIndexed { i, view ->
+                    val schedule = guide.cached(names[i])
+                    if (logos) applyLogo(view, schedule?.logo)
+                    if (epg) bindProgram(view, view.text.toString().substringBefore('\n'), schedule?.current(now))
                 }
-            }
-            if (listing) {
                 kotlinx.coroutines.delay(60000)
                 if (panel.isShown) drawPanel()
+            }
+            return
+        }
+        if (info.visibility != View.VISIBLE) return
+        if (digits.isNotEmpty() || (!epg && !logos)) {
+            bindBanner(null, epg, logos)
+            return
+        }
+        val index = target
+        val name = channels[index].name
+        val cached = guide.cached(name)
+        bindBanner(cached, epg, logos)
+        guideJob = lifecycleScope.launch {
+            if (cached == null) {
+                loadGuide(listOf(name))
+                if (target != index || info.visibility != View.VISIBLE || digits.isNotEmpty()) return@launch
+                bindBanner(guide.cached(name), epg, logos)
+            }
+            // Give the selected channel priority and coalesce rapid zaps.
+            kotlinx.coroutines.delay(45)
+            if (target != index) return@launch
+            loadGuide(neighbors(index))
+            while (epg && info.isShown && target == index && digits.isEmpty()) {
+                kotlinx.coroutines.delay(60000L - System.currentTimeMillis() % 60000L)
+                if (info.isShown && target == index && digits.isEmpty()) {
+                    bindBanner(guide.cached(name), epg, logos)
+                }
             }
         }
     }
@@ -719,7 +934,16 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
                     val changed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { ProviderFeed.refreshGuide(applicationContext) }.getOrDefault(false)
                     }
-                    if (changed) renderGuide()
+                    if (changed) {
+                        guide.invalidate()
+                        if (panel.isShown || info.visibility == View.VISIBLE) {
+                            renderGuide()
+                        } else {
+                            guideJob?.cancel()
+                            val names = listOf(channels[target].name) + neighbors(target)
+                            guideJob = lifecycleScope.launch { loadGuide(names) }
+                        }
+                    }
                 }
                 kotlinx.coroutines.delay(3600000L)
             }
@@ -730,15 +954,10 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         handler.removeCallbacks(hide)
         if (panel.isShown) return drawPanel()
         info.visibility = View.VISIBLE
-        // Keep the zap banner at its final height while the guide is loading.
-        val placeholder = if (prefs.getBoolean("epg", true)) View.INVISIBLE else View.GONE
-        program.visibility = placeholder
-        following.visibility = placeholder
-        progress.visibility = placeholder
-        applyLogo(title, null)
-        title.tag = channels[target].name
         renderGuide()
-        title.text = digits.ifEmpty { name(target) }
+        title.text = digits.ifEmpty {
+            name(target) + if (store.lockedSource(target) != null) "    " + sourceLabel(target, sourceIndex) else ""
+        }
         status.text = when {
             digits.isNotEmpty() -> "Kanal numarası    01 – ${store.ordered.size}"
             current != target -> "Kanal değiştiriliyor…"
@@ -751,13 +970,30 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
     }
 
+    private fun sourceLabel(index: Int, position: Int): String {
+        val lock = store.lockedSource(index)
+        val marker = when {
+            lock == null -> ""
+            position == lock -> "  🔒"
+            else -> "  Geçici · 🔒 ${lock + 1}"
+        }
+        return "Kaynak ${position + 1}/${channels[index].urls.size}$marker"
+    }
+
     private fun drawPanel() {
         info.visibility = View.GONE
         panel.visibility = View.VISIBLE
         val count = channels[cursor].urls.size
         val active = cursor == target
         val position = if (active) sourceIndex else preferredSource(cursor)
+        val source = sourceLabel(cursor, position)
+        val lockAction = if (store.lockedSource(cursor) == null) "Kilitle" else "Kilidi aç"
+        val starAction = if (favorite(cursor)) "★ Çıkar" else "☆ Ekle"
+        val favoriteHint = if (prefs.getInt("key${KeyEvent.KEYCODE_PROG_YELLOW}", 11) == 11)
+            "Sarı  $starAction" else "Menü  ★"
+        panelHint.text = "OK  Seç    Uzun OK  $lockAction    $favoriteHint"
         sourceHint.text = when {
+            store.lockedSource(cursor) != null -> "$source   → Kilidi kaldır"
             active && exhausted -> "Açılamadı   ·   OK Tekrar dene"
             prefs.getBoolean("rightPreview", false) -> if (count == 1) "Tek kaynak   ·   → İzle"
                 else "${position + 1}/$count   ·   → İzle   ·   Uzun → Kaynak değiştir"
@@ -778,7 +1014,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             row.tag = channels[i].name
             val schedule = guide.cached(channels[i].name)
             applyLogo(row, if (logos) schedule?.logo else null)
-            val label = (if (favorite(i)) "★  " else "") + name(i) + if (i == current) "   ●" else ""
+            val label = (if (favorite(i)) "★  " else "") + name(i) +
+                (if (store.lockedSource(i) != null) "  🔒" else "") + if (i == current) "   ●" else ""
             bindProgram(row, label, if (epg) schedule?.current(now) else null)
             row.background = if (i == cursor) card(palette.focus).apply { setStroke(dp(2), palette.ring) } else null
         }
@@ -791,7 +1028,18 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         showInfo()
     }
 
-    private fun select(index: Int, delay: Long, manualSource: Int? = null, keepPanel: Boolean = false) {
+    private fun select(
+        index: Int, delay: Long, manualSource: Int? = null, keepPanel: Boolean = false,
+        skipFailedLock: Int? = null
+    ) {
+        cancelRecovery()
+        failedLock = skipFailedLock
+        val destination = Math.floorMod(index, channels.size)
+        // Cover the old SurfaceView even during the zap delay, until the matching first frame.
+        if (destination != target && video.foreground == null) {
+            video.foreground = android.graphics.drawable.ColorDrawable(Color.BLACK)
+        }
+        if (destination != target || store.lockedSource(destination) == null) temporary = false
         handler.removeCallbacks(commitNumber)
         handler.removeCallbacks(tune)
         handler.removeCallbacks(watchdog)
@@ -803,20 +1051,25 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         exhausted = false
         tried = 0
         cancelHistory()
-        target = Math.floorMod(index, channels.size)
-        sourceIndex = manualSource ?: initialSource(target)
+        target = destination
+        sourceIndex = manualSource ?: if (temporary) sourceIndex else initialSource(target)
         if (panel.isShown && (keepPanel || manualSource != null)) drawPanel() else closePanel()
         // Collapse repeated presses into one source change without delaying the overlay.
         handler.postDelayed(tune, delay)
     }
 
+    private val zapKeys = ZapKeyGate()
     private var rightDown: Long? = null
     private var rightHeld = false
     private var lastRightUp = -1000L
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) rightDown = null
+        if (!hasFocus) {
+            zapKeys.reset()
+            rightDown = null
+            pressing = false
+        }
     }
 
     // Decide once on release, never preview while a long press is still possible.
@@ -848,7 +1101,20 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (channels.isEmpty()) return super.dispatchKeyEvent(event)
         val key = event.keyCode
-        if (key == KeyEvent.KEYCODE_DPAD_RIGHT && panel.isShown && prefs.getBoolean("rightPreview", false)) {
+        val up = key == KeyEvent.KEYCODE_DPAD_UP
+        val down = key == KeyEvent.KEYCODE_DPAD_DOWN
+        val zapDelta = when {
+            key == KeyEvent.KEYCODE_CHANNEL_UP || (up && !panel.isShown) -> 1
+            key == KeyEvent.KEYCODE_CHANNEL_DOWN || (down && !panel.isShown) -> -1
+            else -> 0
+        }
+        if (zapDelta != 0 && event.action == KeyEvent.ACTION_UP) {
+            zapKeys.release(zapDelta, event.eventTime)
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && zapDelta == 0) zapKeys.reset()
+        if (key == KeyEvent.KEYCODE_DPAD_RIGHT && panel.isShown && store.lockedSource(cursor) == null &&
+            prefs.getBoolean("rightPreview", false)) {
             pressing = false
             return panelRight(event)
         }
@@ -865,7 +1131,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             if (event.isCanceled) return true
             // Release before opening a dialog so repeats cannot activate its first item.
             if (held || event.eventTime - okDown >= android.view.ViewConfiguration.getLongPressTimeout()) {
-                if (panel.isShown) toggleStar() else toolsMenu(event.eventTime)
+                if (panel.isShown) toggleLock(cursor) else toolsMenu(event.eventTime)
             } else {
                 when {
                     !panel.isShown -> openPanel(false)
@@ -883,8 +1149,6 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         // Some keyboards deliver auto-repeat as rapid complete down/up pairs.
         if (ok && event.eventTime - lastOkUp in 0L..175L) return true
         if (!ok) lastOkUp = -1000L
-        val up = key == KeyEvent.KEYCODE_DPAD_UP
-        val down = key == KeyEvent.KEYCODE_DPAD_DOWN
         if (event.repeatCount > 0 && !up && !down && key != KeyEvent.KEYCODE_CHANNEL_UP &&
             key != KeyEvent.KEYCODE_CHANNEL_DOWN) return true
         if (!ok && pressing) {
@@ -922,9 +1186,9 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             return true
         }
         when {
-            up || down || key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                val delta = if (up || key == KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
-                val next = step(target, delta, prefs.getBoolean("favoritesOnly", false))
+            zapDelta != 0 -> {
+                if (!zapKeys.accept(zapDelta, event.eventTime, event.repeatCount > 0)) return true
+                val next = step(target, zapDelta, prefs.getBoolean("favoritesOnly", false))
                 if (next != target) select(next, 140) else showInfo()
             }
             ok -> {

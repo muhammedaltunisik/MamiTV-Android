@@ -219,7 +219,12 @@ class AddonRepositoryImpl(
         }
         val json = prefs.getString(MANIFEST_CACHE_KEY, null) ?: return null
         val type = object : TypeToken<Map<String, Addon>>() {}.type
-        return gson.fromJson(json, type)
+        val decoded: Map<String, Addon> = gson.fromJson(json, type) ?: return null
+        // Discard only the old, locally truncated BigBull manifest. Keep preferences and other addons.
+        return decoded.filterValues { addon ->
+            addon.id != "org.bigbull.trcatalog" || addon.catalogs.size != 9 ||
+                addon.catalogs.none { it.id == "grp-yesilcam" }
+        }
     }
 
     private suspend fun loadManifestCacheFromDisk() = kotlinx.coroutines.withContext(dispatcher) {

@@ -121,7 +121,7 @@ class HomeViewModel @Inject constructor(
         private const val MAX_RECENT_PROGRESS_ITEMS = 300
         private const val MAX_NEXT_UP_LOOKUPS = 24
         private const val MAX_NEXT_UP_CONCURRENCY = 4
-        private const val MAX_CATALOG_LOAD_CONCURRENCY = 2
+        private const val MAX_CATALOG_LOAD_CONCURRENCY = HOME_EAGER_CATALOG_COUNT
 
         /** How long a home catalog is left alone before a return to Home re-requests it. */
         private const val HOME_CATALOG_REFRESH_TTL_MS = 15L * 60L * 1000L
@@ -276,7 +276,7 @@ class HomeViewModel @Inject constructor(
     internal var startupFlushHold: Boolean = false
     internal var startupFlushDeadlineJob: Job? = null
     internal var startupFirstSuccessFlushJob: Job? = null
-    internal val catalogLoadSemaphore = Semaphore(if (com.nuvio.tv.core.plugin.TvBudget.low) 1 else MAX_CATALOG_LOAD_CONCURRENCY)
+    internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)
     internal var pendingCatalogLoads = 0
     internal val activeCatalogLoadJobs = mutableSetOf<Job>()
     internal var activeCatalogLoadSignature: String? = null
@@ -1291,42 +1291,17 @@ class HomeViewModel @Inject constructor(
      * Called from the UI when a placeholder catalog row becomes visible.
      */
     fun requestLazyCatalogLoad(catalogKey: String) {
-        if (catalogKey in lazyLoadRequestedKeys) {
-            return
+        val batch = synchronized(catalogStateLock) {
+            if (catalogKey !in pendingLazyCatalogs) return
+            val keys = catalogOrder.asSequence().dropWhile { it != catalogKey }
+                .filter { it in pendingLazyCatalogs }.take(HOME_EAGER_CATALOG_COUNT).toList()
+            keys.mapNotNull { key -> pendingLazyCatalogs.remove(key)?.let { key to it } }
         }
-        val pair = synchronized(catalogStateLock) {
-            pendingLazyCatalogs.remove(catalogKey)
-        }
-        if (pair == null) {
-            return
-        }
-        if (!lazyLoadRequestedKeys.add(catalogKey)) {
-            return
-        }
-        val (addon, catalog) = pair
         val generation = catalogLoadGeneration
-        pendingCatalogLoads = (pendingCatalogLoads + 1)
-        loadCatalogPipeline(addon, catalog, generation)
-    }
-
-    /**
-     * Load all pending lazy catalogs at once. Used when switching to GRID layout
-     * which needs all catalogs available upfront.
-     */
-    internal fun loadAllPendingLazyCatalogs() {
-        val pending = synchronized(catalogStateLock) {
-            val copy = pendingLazyCatalogs.toMap()
-            pendingLazyCatalogs.clear()
-            copy
-        }
-        if (pending.isEmpty()) return
-        val generation = catalogLoadGeneration
-        pending.forEach { (key, pair) ->
-            if (lazyLoadRequestedKeys.add(key)) {
-                val (addon, catalog) = pair
-                pendingCatalogLoads = (pendingCatalogLoads + 1)
-                loadCatalogPipeline(addon, catalog, generation)
-            }
+        for ((key, pair) in batch) {
+            if (!lazyLoadRequestedKeys.add(key)) continue
+            pendingCatalogLoads++
+            loadCatalogPipeline(pair.first, pair.second, generation)
         }
     }
 

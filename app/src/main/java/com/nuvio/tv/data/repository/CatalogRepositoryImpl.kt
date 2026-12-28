@@ -91,6 +91,7 @@ class CatalogRepositoryImpl(
     }
 
     private val prefetchScope = CoroutineScope(SupervisorJob() + prefetchDispatcher)
+    private val remoteCatalogSlots = Semaphore(3)
     private val prefetchSemaphore = Semaphore(MAX_PREFETCH_CONCURRENCY)
     private val prefetchedCatalogs = ConcurrentHashMap<String, PrefetchedCatalogEntry>()
 
@@ -322,13 +323,13 @@ class CatalogRepositoryImpl(
             "Fetching catalog addonId=$addonId addonName=$addonName type=$type catalogId=$catalogId skip=$skip skipStep=$skipStep supportsSkip=$supportsSkip url=$url"
         )
 
-        val primary = safeApiCall(context) { api.getCatalog(url) }
+        val primary = remoteCatalogSlots.withPermit { safeApiCall(context) { api.getCatalog(url) } }
         val useBackup = primary is NetworkResult.Error && addonId == "org.bigbull.trcatalog" &&
             catalogId.startsWith("grp-") && type in setOf("movie", "series") &&
             extraArgs.isEmpty() && skip == 0
         val result = if (useBackup) {
             val backup = "https://raw.githubusercontent.com/F0Rextasy/bigbullapp-cs/master/nuvio/addon/catalog/$type/$catalogId.json"
-            safeApiCall(context) { api.getCatalog(backup) }
+            remoteCatalogSlots.withPermit { safeApiCall(context) { api.getCatalog(backup) } }
         } else primary
         return when (result) {
             is NetworkResult.Success -> {

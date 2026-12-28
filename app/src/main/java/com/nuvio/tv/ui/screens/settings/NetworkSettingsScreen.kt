@@ -464,7 +464,7 @@ fun AdvancedSettingsContent(
             SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Hareket ve geçişler") {
                 val profiles = com.nuvio.tv.ui.theme.MotionProfile.values()
                 AdvancedChoiceRow("Animasyon profili",
-                    "Standart orijinal efektleri kullanır. Dengeli geçişleri kısaltır. Minimum açılış animasyonunu da kapatır. Kumanda odağı her zaman görünür.",
+                    "(Standart tüm efektleri kullanır. Dengeli geçişleri kısaltır. Minimum açılış animasyonunu da kapatır.)",
                     profiles.indices.toList(), TvMotion.profile.ordinal, { profiles[it].title }
                 ) { TvMotion.select(context, profiles[it]) }
             }
@@ -474,21 +474,21 @@ fun AdvancedSettingsContent(
             SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Film ve dizi kaynak taraması") {
                 val low = com.nuvio.tv.core.plugin.TvBudget.low
                 AdvancedChoiceRow("Paralel sağlayıcı sayısı",
-                    if (low) "Düşük RAM nedeniyle aynı anda en fazla 2 sağlayıcı çalışır."
-                    else "Otomatik mod 2 ile başlar. 3. saniyede 3, 6. saniyede 4 sağlayıcıya çıkar.",
+                    if (low) "(Aynı anda aranacak kaynak sayısı. Bu cihazda bellek sınırı nedeniyle en fazla 2.)"
+                    else "(Otomatik mod 2 kaynakla başlar. 3. saniyede 3, 6. saniyede 4 kaynağa çıkar.)",
                     if (low) listOf(0, 1, 2) else listOf(0, 1, 2, 3, 4),
                     if (scanOptions.parallel == 0) 0 else scanOptions.limit,
                     { if (it == 0) "Otomatik" else it.toString() }
                 ) { saveScan(scanOptions.copy(parallel = it)) }
-                AdvancedChoiceRow("Sağlayıcı zaman aşımı", "Her sağlayıcıya ayrılan süre toplam süreyi aşamaz.",
+                AdvancedChoiceRow("Sağlayıcı zaman aşımı", "(Bir kaynaktan yanıt bekleme sınırı. Süre dolunca sıradaki kaynağa geçilir.)",
                     listOf(10, 15, 20, 30), scanOptions.timeout, { "$it sn" }
                 ) { saveScan(scanOptions.copy(timeout = it)) }
-                AdvancedChoiceRow("Toplam tarama süresi", "Her tarama için geçerlidir. Bulunan bağlantılar korunur.",
+                AdvancedChoiceRow("Toplam tarama süresi", "(Tüm kaynaklar için ortak süre. Süre dolunca bulunan yayınlar listede kalır.)",
                     listOf(15, 20, 30, 40, 60), scanOptions.total, { "$it sn" }
                 ) { saveScan(scanOptions.copy(total = it)) }
                 SettingsToggleRow(
                     title = "Başarılı sağlayıcılara öncelik ver",
-                    subtitle = "Eklentileri sıralarken önceki sonuçları dikkate alır. Ayarlar sonraki taramada uygulanır.",
+                    subtitle = "(Sonraki taramada daha önce sonuç veren sağlayıcıları önce dener.)",
                     checked = scanOptions.prioritize,
                     onToggle = { saveScan(scanOptions.copy(prioritize = !scanOptions.prioritize)) }
                 )
@@ -509,8 +509,8 @@ fun AdvancedSettingsContent(
                 val limit = budget.providerLimit
                 val liveMb = budget.liveBufferMb
                 androidx.tv.material3.Text(
-                    text = "$profile  ·  Katalogda en fazla $limit sağlayıcı  ·  Canlı TV tampon hedefi $liveMb MB\n" +
-                        "Aynı anda ${budget.bitmapWorkers} görsel çözülebilir. Video çözünürlüğü sınırlanmaz.",
+                    text = "$profile  ·  Ana sayfada 3 katalog  ·  Aramada en fazla $limit sağlayıcı  ·  Canlı TV tampon hedefi $liveMb MB\n" +
+                        "(Aynı anda ${budget.bitmapWorkers} görsel işlenebilir. Video çözünürlüğü sınırlanmaz.)",
                     color = NuvioTheme.colors.TextSecondary,
                     modifier = Modifier.padding(12.dp)
                 )

@@ -174,6 +174,9 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     forceReload: Boolean = false,
     installedAddonsLoaded: Boolean = addonRepository.installedAddonsLoaded.value
 ) {
+    homeCatalogOrderKeys = layoutPreferenceDataStore.homeCatalogOrderKeys.first()
+    followAddonsOrderEnabled = layoutPreferenceDataStore.followAddonsOrder.first()
+    disabledHomeCatalogKeys = layoutPreferenceDataStore.disabledHomeCatalogKeys.first().toSet()
     val signature = buildHomeCatalogLoadSignature(addons)
     val hasActiveLoads = synchronized(activeCatalogLoadJobs) { activeCatalogLoadJobs.any { it.isActive } }
     if (!forceReload &&
@@ -190,6 +193,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     // saved hero sources before loading so the hero only ever renders its own.
     currentHeroCatalogKeys = layoutPreferenceDataStore.heroCatalogSelections.first()
 
+    val changedCatalogs = signature != activeCatalogLoadSignature
     activeCatalogLoadSignature = signature
     catalogsLoadInProgress = true
     if (forceReload) {
@@ -219,6 +223,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         }
         clearCatalogData()
     } else {
+        if (changedCatalogs) clearCatalogData()
         _uiState.update { it.copy(error = null, installedAddonsCount = addons.size) }
     }
     posterStatusReconcileJob?.cancel()
@@ -259,15 +264,13 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
 
         rebuildCatalogOrder(addons)
 
-        // Hero has its own catalog sources (heroCatalogKeys) configured
-        // independently in Layout Settings.  When the user has explicitly
-        // selected hero catalogs, load those even if they are disabled from
-        // home rows.  When no hero catalogs are selected, the hero simply
-        // piggybacks on whatever home catalogs are loaded — if none are
-        // loaded, the hero has no data and won't render.
         val heroCatalogSet = currentHeroCatalogKeys.toSet()
         val hasHeroSelections = heroCatalogSet.isNotEmpty()
 
+        if (isCatalogOrderEmpty() && isReload) {
+            _uiState.update { it.copy(catalogRows = emptyList(), homeRows = emptyList(),
+                gridItems = emptyList(), heroItems = emptyList()) }
+        }
         if (isCatalogOrderEmpty() && !hasHeroSelections) {
             catalogsLoadInProgress = false
             if (installedAddonsLoaded) {
@@ -320,17 +323,17 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         }
 
         // Determine which home catalogs to load eagerly vs lazily.
-        // Grid layout loads all catalogs eagerly since it doesn't support
-        // placeholder shimmer rows — all content must be available upfront.
-        // Wait for layout preferences if not yet ready, to avoid wrong eager/lazy split.
         if (!_uiState.value.layoutPreferencesReady) {
             _uiState.first { it.layoutPreferencesReady }
         }
         if (generation != catalogLoadGeneration) return
         val currentHomeLayout = _uiState.value.homeLayout
         val isGridLayout = currentHomeLayout == HomeLayout.GRID
+        val orderIndex = synchronized(catalogStateLock) { catalogOrder.withIndex().associate { it.value to it.index } }
         val (eagerHomeCatalogs, lazyHomeCatalogs) = splitEagerHomeCatalogs(
-            catalogsToLoad = catalogsToLoad,
+            catalogsToLoad = catalogsToLoad.sortedBy { (addon, catalog) ->
+                orderIndex[catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)] ?: Int.MAX_VALUE
+            },
             heroCatalogKeys = heroCatalogSet,
             homeLayout = currentHomeLayout,
             eagerCount = eagerCatalogLoadCount
@@ -467,6 +470,8 @@ internal fun HomeViewModel.loadHeroCatalogsPipeline() {
             .filter { catalog ->
                 val key = catalogKey(addonId = addon.id, type = catalog.apiType, catalogId = catalog.id)
                 key in missingHeroKeys &&
+                    !isHomeCatalogDisabled(disabledHomeCatalogKeys, addon.baseUrl, addon.id,
+                        catalog.apiType, catalog.id, catalog.name) &&
                     catalog.isHomeRequestEligible()
             }
             .map { catalog -> addon to catalog }
@@ -915,7 +920,7 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
                     } else {
                         val placeholder = placeholdersByKey[key]
                         if (placeholder != null) {
-                        if (currentLayout == HomeLayout.MODERN) {
+                        if (currentLayout != HomeLayout.CLASSIC) {
                             add(HomeRow.PlaceholderCatalog(
                                 catalogKey = placeholder.catalogKey,
                                 stableCatalogKey = catalogRowStableKey(
@@ -1034,7 +1039,7 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
                         }
                     }
                     is HomeRow.PlaceholderCatalog -> {
-                        // Grid layout: skip placeholders (grid loads all at once)
+                        // Grid requests the next batch as the visible items approach the end.
                     }
                 }
             }
@@ -1367,7 +1372,9 @@ internal fun HomeViewModel.refreshVisibleCatalogsPipeline(requestedByUser: Boole
     val toRefresh = addonsCache.flatMap { addon ->
         addon.catalogs
             .filter { catalog ->
-                catalog.isHomeRequestEligible() && catalogKey(
+                !isHomeCatalogDisabled(disabledHomeCatalogKeys, addon.baseUrl, addon.id,
+                    catalog.apiType, catalog.id, catalog.name) &&
+                    catalog.isHomeRequestEligible() && catalogKey(
                     addonId = addon.id,
                     type = catalog.apiType,
                     catalogId = catalog.id

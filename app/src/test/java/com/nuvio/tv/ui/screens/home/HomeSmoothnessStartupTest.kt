@@ -296,7 +296,7 @@ class HomeSmoothnessStartupTest {
     }
 
     @Test
-    fun `selectEagerHomeCatalogs picks the first four Home catalogs plus hero catalogs using Home's keys`() {
+    fun `prefetch takes only three enabled catalogs even with extra hero selections`() {
         fun catalog(id: String, rawType: String = "movie") = com.nuvio.tv.domain.model.CatalogDescriptor(
             type = if (rawType == "movie") ContentType.MOVIE else ContentType.UNKNOWN,
             id = id,
@@ -325,7 +325,7 @@ class HomeSmoothnessStartupTest {
             resources = emptyList()
         )
         // Keys keep the custom type's casing, as Home builds them, in both the base-URL and the legacy form.
-        // Only four enabled Home catalogs load eagerly, so m4 stays lazy.
+        // Only the first three enabled rows are prefetched.
         val eager = selectEagerHomeCatalogs(
             addons = listOf(addon),
             disabledHomeCatalogKeys = setOf(
@@ -337,7 +337,7 @@ class HomeSmoothnessStartupTest {
             homeLayout = HomeLayout.MODERN
         )
         assertEquals(
-            listOf("anime", "m1", "m2", "m3", "hero_movie", "hero_only_anime"),
+            listOf("anime", "m1", "m2"),
             eager.map { it.second.id }
         )
     }

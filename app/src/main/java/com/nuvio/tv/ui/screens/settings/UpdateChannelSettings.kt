@@ -47,7 +47,7 @@ internal fun UpdateChannelSettings(
 
     SettingsToggleRow(
         title = "Uygulama güncellemelerini otomatik kontrol et",
-        subtitle = "Kapalıyken yalnızca elle kontrol edilir. Kanal ve kaynak listeleri ayrı güncellenir.",
+        subtitle = "(Kapalıyken uygulama sürümünü elle kontrol edersin. Kanal ve kaynak listeleri ayrı güncellenir.)",
         checked = state.updateBannerEnabled,
         onToggle = {
             viewModel.setUpdateBannerEnabled(!state.updateBannerEnabled)
@@ -66,12 +66,12 @@ internal fun UpdateChannelSettings(
     }
 
     if (!state.autoInstallSupported) {
-        androidx.tv.material3.Text("Otomatik kurulum kapalı. Bu Android sürümü sessiz kurulumu desteklemiyor.")
+        androidx.tv.material3.Text("Otomatik kurulum kapalı\n(Bu Android sürümü sessiz kurulumu desteklemiyor.)")
     }
     if (state.autoInstallSupported) {
         SettingsToggleRow(
             title = stringResource(R.string.about_update_auto_install_title),
-            subtitle = "Resmî sürüm özel değişikliklerin üzerine yazabilir. Kapalı tutman önerilir.",
+            subtitle = "(Resmî sürüm otomatik kurulursa MamiTV değişikliklerinin üzerine yazabilir.)",
             checked = state.autoInstallEnabled,
             onToggle = {
                 viewModel.setAutoInstallEnabled(!state.autoInstallEnabled)

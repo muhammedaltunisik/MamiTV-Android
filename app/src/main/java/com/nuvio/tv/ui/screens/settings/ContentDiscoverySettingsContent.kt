@@ -147,7 +147,7 @@ private fun ContentDiscoveryHub(
             ) {
                 SettingsActionRow(
                     title = stringResource(R.string.addon_title),
-                    subtitle = "Katalogları ve altyazı eklentilerini yönet",
+                    subtitle = "(Katalogları ve altyazı eklentilerini ekle, kaldır veya sırala.)",
                     onClick = onNavigateToAddons,
                     leadingIcon = Icons.Default.Extension,
                     modifier = rowModifier(ADDONS_ROW)
@@ -162,7 +162,7 @@ private fun ContentDiscoveryHub(
                 val liveContext = androidx.compose.ui.platform.LocalContext.current
                 SettingsActionRow(
                     title = "Canlı TV",
-                    subtitle = "Kanallar, kumanda, ses ve yayın kaynakları",
+                    subtitle = "(Kanal sırasını, kumandayı, sesi ve kilitli kaynak bekleme süresini ayarla.)",
                     onClick = {
                         generateSequence(liveContext) { (it as? android.content.ContextWrapper)?.baseContext }
                             .filterIsInstance<android.app.Activity>().firstOrNull()
@@ -184,7 +184,7 @@ private fun ContentDiscoveryHub(
                     }.filterIsInstance<android.app.Activity>().firstOrNull()
                     SettingsActionRow(
                         title = "GitHub yayın kaynakları",
-                        subtitle = "Film ve dizi sağlayıcılarını gör ve depoyu yönet",
+                        subtitle = "(Kanal ve sağlayıcı listelerini yenile. GitHub bağlantısını QR ile veya elle kur.)",
                         onClick = { activity?.let { com.nuvio.tv.core.plugin.ProviderFeed.showList(it) } },
                         leadingIcon = Icons.Default.Reorder,
                         modifier = Modifier
