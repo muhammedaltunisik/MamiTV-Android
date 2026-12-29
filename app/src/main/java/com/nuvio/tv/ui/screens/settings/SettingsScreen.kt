@@ -1162,18 +1162,20 @@ private fun IntegrationSettingsContent(
                                     }
                                 )
                             }
-                            item(key = "integration_hub_usenet") {
-                                SettingsActionRow(
-                                    title = stringResource(R.string.usenet_title),
-                                    subtitle = stringResource(R.string.settings_usenet_subtitle),
-                                    leadingIcon = Icons.Default.Dns,
-                                    onClick = { onSelectSection(IntegrationSettingsSection.Usenet) },
-                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Usenet) {
-                                        Modifier.focusRequester(hubEntryFocusRequester)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                            if (com.nuvio.tv.BuildConfig.USENET_ENGINE) {
+                                item(key = "integration_hub_usenet") {
+                                    SettingsActionRow(
+                                        title = stringResource(R.string.usenet_title),
+                                        subtitle = stringResource(R.string.settings_usenet_subtitle),
+                                        leadingIcon = Icons.Default.Dns,
+                                        onClick = { onSelectSection(IntegrationSettingsSection.Usenet) },
+                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Usenet) {
+                                            Modifier.focusRequester(hubEntryFocusRequester)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                }
                             }
                             item(key = "integration_hub_tmdb") {
                                 SettingsActionRow(

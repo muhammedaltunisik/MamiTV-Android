@@ -1,5 +1,7 @@
 package com.nuvio.tv.live
 
+import kotlinx.coroutines.isActive
+
 import com.nuvio.tv.launcher.Section
 import android.graphics.Color
 import com.nuvio.tv.core.plugin.ProviderFeed
@@ -836,6 +838,8 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         }
     }
 
+    private val guideClock by lazy { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+
     private fun bindBanner(schedule: TvGuide.Schedule?, epg: Boolean, logos: Boolean) {
         applyLogo(title, if (logos) schedule?.logo else null)
         val now = System.currentTimeMillis() / 1000
@@ -846,14 +850,18 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
         progress.visibility = program.visibility
         following.visibility = if (next != null) View.VISIBLE else empty
         if (live == null && next == null) return
-        val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-        fun time(t: Long) = clock.format(java.util.Date(t * 1000))
+        guideClock.timeZone = java.util.TimeZone.getDefault()
+        fun time(t: Long) = guideClock.format(java.util.Date(t * 1000))
         if (live != null) {
             val minutes = (live.end - now + 59) / 60
-            program.text = "${time(live.start)} – ${time(live.end)}   ·   $minutes dk kaldı   ·   ${live.title}"
+            val currentText = "${time(live.start)} – ${time(live.end)}   ·   $minutes dk kaldı   ·   ${live.title}"
+            if (!currentText.contentEquals(program.text)) program.text = currentText
             progress.progress = ((now - live.start) * 100 / (live.end - live.start)).toInt()
         }
-        if (next != null) following.text = "Sırada   ${time(next.start)}    ${next.title}"
+        if (next != null) {
+            val nextText = "Sırada   ${time(next.start)}    ${next.title}"
+            if (!nextText.contentEquals(following.text)) following.text = nextText
+        }
     }
 
     private fun neighbors(index: Int): List<String> {
@@ -873,7 +881,7 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
     private suspend fun loadGuide(names: List<String>) {
         if (names.none { guide.cached(it) == null }) return
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { guide.read(names) }
+            runCatching { guide.read(names) { isActive } }
         }
     }
 
@@ -885,13 +893,16 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             if (!epg && !logos) return
             val views = rows.filter { it.visibility == View.VISIBLE }
             val names = views.map { it.tag as? String ?: return }
+            val needsRefresh = names.any { guide.cached(it) == null }
             guideJob = lifecycleScope.launch {
-                loadGuide(names)
-                val now = System.currentTimeMillis() / 1000
-                views.forEachIndexed { i, view ->
-                    val schedule = guide.cached(names[i])
-                    if (logos) applyLogo(view, schedule?.logo)
-                    if (epg) bindProgram(view, view.text.toString().substringBefore('\n'), schedule?.current(now))
+                if (needsRefresh) {
+                    loadGuide(names)
+                    val now = System.currentTimeMillis() / 1000
+                    views.forEachIndexed { i, view ->
+                        val schedule = guide.cached(names[i])
+                        if (logos) applyLogo(view, schedule?.logo)
+                        if (epg) bindProgram(view, view.text.toString().substringBefore('\n'), schedule?.current(now))
+                    }
                 }
                 kotlinx.coroutines.delay(60000)
                 if (panel.isShown) drawPanel()
@@ -1017,7 +1028,11 @@ class LiveTvActivity : ComponentActivity(), Player.Listener {
             val label = (if (favorite(i)) "★  " else "") + name(i) +
                 (if (store.lockedSource(i) != null) "  🔒" else "") + if (i == current) "   ●" else ""
             bindProgram(row, label, if (epg) schedule?.current(now) else null)
-            row.background = if (i == cursor) card(palette.focus).apply { setStroke(dp(2), palette.ring) } else null
+            if (i != cursor) {
+                if (row.background != null) row.background = null
+            } else if (row.background == null) {
+                row.background = card(palette.focus).apply { setStroke(dp(2), palette.ring) }
+            }
         }
         renderGuide()
     }

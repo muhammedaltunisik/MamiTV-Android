@@ -502,7 +502,7 @@ class StreamScreenViewModel @Inject constructor(
                 )
                 // A Usenet release opens again like a chosen result, with today's providers, unless
                 // it has failed since or no provider is enabled; the list then shows as usual.
-                val cachedUsenet = cached?.nzbUrl?.let { nzbUrl ->
+                val cachedUsenet = cached?.nzbUrl?.takeIf { com.nuvio.tv.BuildConfig.USENET_ENGINE }?.let { nzbUrl ->
                     val sources = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { usenetSourceSettings.read() }.getOrNull()
                     }

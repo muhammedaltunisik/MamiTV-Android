@@ -129,12 +129,19 @@ val releaseKeyPasswordValue = env("NUVIO_RELEASE_KEY_PASSWORD")
 val releaseStorePasswordValue = env("NUVIO_RELEASE_STORE_PASSWORD")
     ?: localProperties.getProperty("NUVIO_RELEASE_STORE_PASSWORD", "815787")
 
+// Optional native runtimes. Enable individually with -PmamiSpeech=true or -PmamiUsenet=true.
+val mamiSpeech = parseBooleanProperty(providers.gradleProperty("mamiSpeech").orNull)
+val mamiUsenet = parseBooleanProperty(providers.gradleProperty("mamiUsenet").orNull)
+val vestelOnly = parseBooleanProperty(providers.gradleProperty("mamiVestel").orNull)
+
 android {
     namespace = "com.nuvio.tv"
     compileSdk = 36
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
+        buildConfigField("boolean", "SPEECH_RECOGNITION", mamiSpeech.toString())
+        buildConfigField("boolean", "USENET_ENGINE", mamiUsenet.toString())
         applicationId = "com.nuvio.tv"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 24
@@ -303,8 +310,9 @@ android {
         abi {
             isEnable = !buildingAppBundle
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-            isUniversalApk = true
+            if (vestelOnly) include("armeabi-v7a")
+            else include("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
+            isUniversalApk = !vestelOnly
         }
     }
 
@@ -332,11 +340,18 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters.addAll(listOf("en", "tr"))
+    }
+
     sourceSets {
         getByName("main") {
             jniLibs.srcDirs("src/main/jniLibs")
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/usenet/jniLibs"))
-            assets.srcDir(rootProject.file("native/usenet/licenses"))
+            java.srcDir(if (mamiSpeech) "src/withSpeech/java" else "src/noSpeech/java")
+            if (mamiUsenet) {
+                jniLibs.srcDir(layout.buildDirectory.dir("generated/usenet/jniLibs"))
+                assets.srcDir(rootProject.file("native/usenet/licenses"))
+            }
         }
     }
 
@@ -473,7 +488,7 @@ val downloadAudioSyncRuntime by tasks.registering {
 }
 
 dependencies {
-    implementation(files(sherpaOnnxAar).builtBy(downloadAudioSyncRuntime))
+    if (mamiSpeech) implementation(files(sherpaOnnxAar).builtBy(downloadAudioSyncRuntime))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
 
@@ -648,4 +663,4 @@ dependencies {
 
 extra["usenetSdkDirectory"] = android.sdkDirectory.absolutePath
 extra["usenetNdkVersion"] = android.ndkVersion
-apply(from = rootProject.file("native/usenet/android.gradle.kts"))
+if (mamiUsenet) apply(from = rootProject.file("native/usenet/android.gradle.kts"))

@@ -167,7 +167,7 @@ internal fun ModernHomeRowsList(
     val verticalPrefetchImageLoader = context.imageLoader
     val latestCarouselRowsForImagePrefetch = rememberUpdatedState(carouselRows)
 
-    LaunchedEffect(
+    HomePrefetchEffect(
         verticalPrefetchImageLoader,
         verticalRowListState,
         density,
@@ -184,8 +184,9 @@ internal fun ModernHomeRowsList(
             verticalRowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         }
             .distinctUntilChanged()
-            .debounce(240L) // VERTICAL_PREFETCH_DEBOUNCE_MS
-            .collect { lastVisibleRowIndex ->
+            .collectLatest { lastVisibleRowIndex ->
+                if (lastVisibleRowIndex < 0) return@collectLatest
+                kotlinx.coroutines.delay(240L)
                 withContext(Dispatchers.IO) {
                     for (rowOffset in 1..prefetchAheadRows) {
                         val row = latestCarouselRowsForImagePrefetch.value.list
@@ -207,7 +208,7 @@ internal fun ModernHomeRowsList(
                                 !item.metaPreview?.landscapePoster.isNullOrBlank()
                             val cacheKey = cardImageMemoryCacheKey(url, wPx, hPx, item.cardImageFallbackUrl(landscapeCustomPoster))
                             if (verticalPrefetchImageLoader.memoryCache?.get(cacheKey) != null) continue
-                            verticalPrefetchImageLoader.enqueue(
+                            verticalPrefetchImageLoader.execute(
                                 ImageRequest.Builder(context)
                                     .data(url)
                                     .memoryCacheKey(cacheKey)
@@ -405,8 +406,8 @@ internal fun ModernHomeRowsList(
                             onHeroFocusSettleDelayChange(
                                 if (prevNavAtMs != 0L &&
                                     timeSinceLastHeroNav in 1 until 130L // MODERN_HERO_RAPID_NAV_THRESHOLD_MS
-                                ) 400L // MODERN_HERO_RAPID_NAV_SETTLE_MS
-                                else 450L // MODERN_HERO_FOCUS_DEBOUNCE_MS
+                                ) 200L // Let rapid navigation settle before decoding the backdrop.
+                                else MODERN_HERO_FOCUS_DEBOUNCE_MS
                             )
                             onLastHeroNavigationAtMsChange(now)
                             onRapidHorizontalNavChange(isSameRowRapid)

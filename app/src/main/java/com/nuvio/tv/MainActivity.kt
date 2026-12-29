@@ -1,6 +1,5 @@
 package com.nuvio.tv
 
-import com.nuvio.tv.ui.theme.TvMotion
 import com.nuvio.tv.ui.util.isRtlLayout
 import android.content.Context
 import android.content.Intent
@@ -14,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import com.nuvio.tv.launcher.Section
+import com.nuvio.tv.launcher.startupIntent
 import com.nuvio.tv.launcher.showSectionMenu
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -128,9 +128,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.res.use
 import androidx.core.os.ConfigurationCompat
-import androidx.core.splashscreen.R as SplashR
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.lifecycleScope
@@ -402,15 +400,17 @@ open class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        val fromPicker = intent.getBooleanExtra(Section.EXTRA_SECTION, false)
-        val (animationRes, iconRes) = theme.obtainStyledAttributes(
-            intArrayOf(R.attr.launchAnimation, SplashR.attr.windowSplashScreenAnimatedIcon)
-        ).use {
-            it.getResourceId(0, 0) to it.getResourceId(1, R.drawable.ic_splash_logo)
-        }
-        val splashScreen = installSplashScreen()
+        val request = intent ?: Intent()
+        val target = request.launchTarget(restoring = savedInstanceState != null)
+        val useTvShell = target != LaunchTarget.STARTUP
+        installSplashScreen()
         super.onCreate(savedInstanceState)
-        if (fromPicker) lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        if (!useTvShell) {
+            openStartup()
+            return
+        }
+        acceptLaunch(request, target)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             com.nuvio.tv.core.plugin.ProviderFeed.refresh(applicationContext)
         }
         isFirstResumeAfterCreate = true
@@ -420,35 +420,12 @@ open class MainActivity : ComponentActivity() {
         externalPlaybackTracker.activityLauncher = externalPlayerLauncher
 
         PluginRuntimeHooks.onActivityCreate(this)
+        runtimeStarted = true
 
         window?.decorView?.post {
             val snapshot = com.nuvio.tv.core.player.DisplayCapabilities.detect(this)
             com.nuvio.tv.core.player.DisplayCapabilities.logSummary(snapshot)
         }
-
-        // Extract extras set by the Continue Watching launcher channel preview programs.
-        val isFreshLaunch = isFreshLaunchIntent(
-            hasSavedInstanceState = savedInstanceState != null,
-            intentFlags = intent?.flags ?: 0
-        )
-        val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
-        if (!TvMotion.minimum && !fromPicker && isFreshLaunch && launchContentId == null && animationRes != 0 &&
-            intent?.action != Intent.ACTION_VIEW && intent?.data == null
-        ) {
-            launchAnimation = LaunchAnimationState(animationRes, iconRes)
-            splashScreen.setOnExitAnimationListener { it.remove() }
-        }
-        val launchContentType = intent?.getStringExtra("contentType")
-        val launchMode = intent?.getStringExtra("launchMode")
-        val launchVideoId = intent?.getStringExtra("videoId")
-        val launchName = intent?.getStringExtra("name")
-        val launchPoster = intent?.getStringExtra("poster")
-        val launchBackdrop = intent?.getStringExtra("backdrop")
-        val launchLogo = intent?.getStringExtra("logo")
-        val launchSeason = intent?.getIntExtra("season", -1)?.takeIf { it >= 0 }
-        val launchEpisode = intent?.getIntExtra("episode", -1)?.takeIf { it >= 0 }
-        val launchEpisodeTitle = intent?.getStringExtra("episodeTitle")
-        captureDeepLinkIntent(intent)
 
         setContent {
             var hasSelectedProfileThisSession by rememberSaveable { mutableStateOf(false) }
@@ -461,7 +438,7 @@ open class MainActivity : ComponentActivity() {
             var focusedSplashBgUrl by remember { mutableStateOf<String?>(null) }
             var focusedSplashCacheKey by remember { mutableStateOf<String?>(null) }
             var focusedSplashTheme by remember { mutableStateOf<AppTheme?>(null) }
-            var onboardingCompletedThisSession by remember { mutableStateOf(fromPicker) }
+            var onboardingCompletedThisSession by remember { mutableStateOf(useTvShell) }
             var onboardingProfileSyncInProgress by remember { mutableStateOf(false) }
             val hasSeenAuthQrFlow = remember(appOnboardingDataStore) {
                 appOnboardingDataStore.hasSeenAuthQrOnFirstLaunch.map<Boolean, Boolean?> { it }
@@ -924,7 +901,7 @@ open class MainActivity : ComponentActivity() {
                         )
                     } else {
 
-                    val layoutChosen = mainUiPrefs.hasChosenLayout?.let { it || fromPicker }
+                    val layoutChosen = mainUiPrefs.hasChosenLayout?.let { it || useTvShell }
                     val prefsLoading = layoutChosen == null || !mainUiPrefs.experienceModeLoaded || installedAddons == null
                     if (!prefsLoading) {
                     val effectiveExperienceMode = mainUiPrefs.experienceMode
@@ -985,7 +962,7 @@ open class MainActivity : ComponentActivity() {
                     val sidebarCollapsed = mainUiPrefs.sidebarCollapsed
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
                     val modernSidebarBlurEnabled =
-                        !fromPicker && mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+                        !useTvShell && mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                     val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
 
                     val startDestination = when {
@@ -1063,38 +1040,7 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Navigate to content when launched from the Continue Watching channel row.
-                    LaunchedEffect(navController) {
-                        if (launchContentId != null && launchContentType != null && layoutChosen) {
-                            if (launchMode == "stream" && launchVideoId != null && launchName != null) {
-                                navController.navigate(
-                                    Screen.Stream.createRoute(
-                                        videoId = launchVideoId,
-                                        contentType = launchContentType,
-                                        title = launchName,
-                                        poster = launchPoster,
-                                        backdrop = launchBackdrop,
-                                        logo = launchLogo,
-                                        season = launchSeason,
-                                        episode = launchEpisode,
-                                        episodeName = launchEpisodeTitle,
-                                        contentId = launchContentId,
-                                        contentName = launchName,
-                                        returnToDetailOnBack = launchContentType.equals("series", ignoreCase = true),
-                                        returnToHomeOnBack = true
-                                    )
-                                )
-                            } else {
-                                navController.navigate(
-                                    Screen.Detail.createRoute(
-                                        itemId = launchContentId,
-                                        itemType = launchContentType
-                                    )
-                                )
-                            }
-                        }
-                    }
-
+                    // Cold and singleTop launches share one consumable request.
                     val pendingLaunch by pendingLaunchIntent.collectAsState()
                     LaunchedEffect(navController, layoutChosen, pendingLaunch) {
                         val intent = pendingLaunch ?: return@LaunchedEffect
@@ -1104,7 +1050,7 @@ open class MainActivity : ComponentActivity() {
                         val contentType = intent.getStringExtra("contentType") ?: return@LaunchedEffect
                         val videoId = intent.getStringExtra("videoId")
                         val name = intent.getStringExtra("name")
-                        if (videoId != null && name != null) {
+                        if (intent.getStringExtra("launchMode") == "stream" && videoId != null && name != null) {
                             navController.navigate(
                                 Screen.Stream.createRoute(
                                     videoId = videoId,
@@ -1295,7 +1241,7 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
                     val handleExitApp: () -> Unit = {
-                        if (fromPicker) {
+                        if (useTvShell) {
                             finish()
                         } else if (!confirmExitEnabled || backPressedOnce) {
                             finishAffinity()
@@ -1340,7 +1286,7 @@ open class MainActivity : ComponentActivity() {
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
-                                if (fromPicker) {
+                                if (useTvShell) {
                                     TvTopNavigation(mainUiPrefs.theme.brandWordmarkResource, navController, startDestination, currentRoute, rootRoutes,
                                         drawerItems, selectedDrawerRoute, profiles.size > 1, handleSwitchProfile,
                                         { optimisticRoute = it }, handleExitApp)
@@ -1510,23 +1456,37 @@ open class MainActivity : ComponentActivity() {
         }
     }
 
+    private var runtimeStarted = false
+
+    private fun openStartup() {
+        startActivity(startupIntent())
+        finish()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val target = intent.launchTarget()
+        if (target == LaunchTarget.RESTORE) return
+        if (target == LaunchTarget.STARTUP) {
+            openStartup()
+            return
+        }
         setIntent(intent)
-        captureDeepLinkIntent(intent)
-        captureLaunchIntent(intent)
+        acceptLaunch(intent, target)
     }
 
-    private fun captureDeepLinkIntent(intent: Intent?) {
-        val url = intent?.dataString?.trim()?.takeIf(String::isNotBlank) ?: return
-        pendingDeepLinkUrl.value = url
-    }
-
-    private fun captureLaunchIntent(intent: Intent?) {
-        val contentId = intent?.getStringExtra("contentId") ?: return
-        val launchMode = intent.getStringExtra("launchMode") ?: return
-        if (launchMode != "stream") return
-        pendingLaunchIntent.value = intent
+    private fun acceptLaunch(request: Intent, target: LaunchTarget) {
+        when (target) {
+            LaunchTarget.LINK -> {
+                pendingLaunchIntent.value = null
+                pendingDeepLinkUrl.value = request.dataString?.trim()
+            }
+            LaunchTarget.CONTENT -> {
+                pendingDeepLinkUrl.value = null
+                pendingLaunchIntent.value = request
+            }
+            else -> Unit
+        }
     }
 
     override fun onPause() {
@@ -1588,7 +1548,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        PluginRuntimeHooks.onActivityDestroy()
+        if (runtimeStarted) PluginRuntimeHooks.onActivityDestroy()
     }
 }
 

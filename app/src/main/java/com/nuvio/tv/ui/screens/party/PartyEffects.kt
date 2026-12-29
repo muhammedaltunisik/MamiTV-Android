@@ -13,7 +13,9 @@ import com.nuvio.tv.core.party.PartyRepository
 @Composable
 fun PartyEffects(repository: PartyRepository) {
     val context = LocalContext.current
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { repository.refreshAvailability() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (repository.state.value.party != null || !repository.available.value) repository.refreshAvailability()
+    }
     LaunchedEffect(repository, context) {
         repository.events.collect { event ->
             val message = when (event) {

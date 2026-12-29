@@ -124,6 +124,10 @@ private val launcherClasses = mapOf(
     AppIconOption.GRAPHITE to "com.nuvio.tv.launcher.AppIconGraphite"
 )
 
+internal fun Context.startupIntent() = android.content.Intent(android.content.Intent.ACTION_MAIN)
+    .setClassName(this, launcherClasses.getValue(selectedTvIcon()))
+    .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
 internal fun Context.selectedTvIcon(): AppIconOption {
     val manager = packageManager
     val explicitlyEnabled = launcherClasses.entries.firstOrNull { (_, className) ->

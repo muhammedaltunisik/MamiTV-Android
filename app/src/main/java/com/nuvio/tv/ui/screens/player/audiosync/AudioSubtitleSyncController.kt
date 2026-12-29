@@ -1066,7 +1066,7 @@ internal class AudioSubtitleSyncController(
                         modelDirectory,
                         RECOGNIZER_THREADS,
                         lowMemory = SpotConnections.isLowMemoryTv(appContext),
-                    )
+                    ) ?: return@execute
                     recognizerAcquireMs = SystemClock.elapsedRealtime() - startedAt
                     synchronized(recognizerLock) {
                         if (released || !enabled) {
@@ -1074,7 +1074,8 @@ internal class AudioSubtitleSyncController(
                             return@execute
                         }
                         val seconds = recognizerAcquireMs / 100 / 10.0
-                        recognizerReady = if (alreadyLoaded) "ready (${loaded.modelFormat})" else "ready (${loaded.modelFormat}, loaded in ${seconds}s)"
+                        val format = com.nuvio.tv.ui.screens.player.audiosync.asr.AsrModelFiles.format(modelDirectory)
+                        recognizerReady = if (alreadyLoaded) "ready ($format)" else "ready ($format, loaded in ${seconds}s)"
                         recognizer = loaded
                         asr?.setRecognizer(loaded)
                     }

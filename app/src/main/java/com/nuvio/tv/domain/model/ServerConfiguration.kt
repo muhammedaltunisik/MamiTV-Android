@@ -24,6 +24,14 @@ data class ServerConfiguration(
 
     val isPublicHost: Boolean
         get() = isPublicServerHost(backendUrl)
+
+    // A user-configured server may be on the LAN. Only reject placeholder defaults.
+    val hasBackend: Boolean
+        get() {
+            if (publishableKey.isBlank()) return false
+            val host = backendUrl.toHttpUrlOrNull()?.host ?: return false
+            return isCustom || (host != "localhost" && host != "::1" && !host.startsWith("127."))
+        }
 }
 
 internal fun isPublicServerHost(url: String): Boolean {

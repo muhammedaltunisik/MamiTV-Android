@@ -24,9 +24,11 @@ internal fun HomeViewModel.onFocusedRowChangedForMdbBatch(rowKey: String?) {
     val isFirst = !mdbBatchHasFired
     mdbBatchRowFocusJob?.cancel()
     mdbBatchRowFocusJob = viewModelScope.launch(Dispatchers.IO) {
-        if (!isFirst) delay(ROW_FOCUS_DEBOUNCE_MS)
-        mdbBatchHasFired = true
-        batchFetchRatingsForRowAndNext(rowKey)
+        whileHomeVisible {
+            if (!isFirst) delay(ROW_FOCUS_DEBOUNCE_MS)
+            mdbBatchHasFired = true
+            batchFetchRatingsForRowAndNext(rowKey)
+        }
     }
 }
 
@@ -34,10 +36,12 @@ internal fun HomeViewModel.onCatalogRowItemsChanged(rowKey: String) {
     if (!isMdbBatchPrefetchEnabled()) return
 
     viewModelScope.launch(Dispatchers.IO) {
-        val row = readCatalogRow(rowKey) ?: return@launch
-        val newItems = row.items.filter { it.mdbListRatings == null && it.id !in mdbBatchNegativeIds }
-        if (newItems.isEmpty()) return@launch
-        batchFetchRatingsForItems(newItems)
+        whileHomeVisible {
+            val row = readCatalogRow(rowKey) ?: return@whileHomeVisible
+            val newItems = row.items.filter { it.mdbListRatings == null && it.id !in mdbBatchNegativeIds }
+            if (newItems.isEmpty()) return@whileHomeVisible
+            batchFetchRatingsForItems(newItems)
+        }
     }
 }
 

@@ -125,7 +125,7 @@ class HomeViewModel @Inject constructor(
 
         /** How long a home catalog is left alone before a return to Home re-requests it. */
         private const val HOME_CATALOG_REFRESH_TTL_MS = 15L * 60L * 1000L
-        internal const val EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS = 220L
+        internal const val EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS = 180L
         internal const val EXTERNAL_META_PREFETCH_ADJACENT_DEBOUNCE_MS = 350L
         private const val MAX_ENRICHMENT_CACHE_SIZE = 64
         private const val MAX_PREFETCH_CACHE_SIZE = 24
@@ -277,6 +277,23 @@ class HomeViewModel @Inject constructor(
     internal var startupFlushDeadlineJob: Job? = null
     internal var startupFirstSuccessFlushJob: Job? = null
     internal val catalogLoadSemaphore = Semaphore(MAX_CATALOG_LOAD_CONCURRENCY)
+    internal val homeVisible = MutableStateFlow(true)
+    internal var lastFocusedPreview: MetaPreview? = null
+
+    internal fun setHomeVisible(visible: Boolean) {
+        if (homeVisible.value == visible) return
+        homeVisible.value = visible
+        if (visible) {
+            lastFocusedPreview?.let { onItemFocus(it) }
+            return
+        }
+        tmdbEnrichFocusJob?.cancel()
+        adjacentItemPrefetchJob?.cancel()
+        pendingTmdbEnrichItemId = null
+        pendingAdjacentPrefetchItemId = null
+        setEnrichingItemId(null)
+        catalogRepository.clearPrefetchedCatalogs()
+    }
     internal var pendingCatalogLoads = 0
     internal val activeCatalogLoadJobs = mutableSetOf<Job>()
     internal var activeCatalogLoadSignature: String? = null
@@ -304,7 +321,8 @@ class HomeViewModel @Inject constructor(
     internal var heroItemOrder: List<String> = emptyList()
     internal val modernCarouselRowBuildCache = ModernCarouselRowBuildCache()
     internal val prefetchedExternalMetaIds: MutableSet<String> = Collections.newSetFromMap(createLruMap(MAX_PREFETCH_CACHE_SIZE))
-    internal val backgroundMetaPrefetchedIds: MutableSet<String> = Collections.newSetFromMap(createLruMap(MAX_PREFETCH_CACHE_SIZE))
+    internal val backgroundMetaPrefetchedIds: MutableSet<String> =
+        Collections.synchronizedSet(Collections.newSetFromMap(createLruMap<String, Boolean>(MAX_PREFETCH_CACHE_SIZE)))
     internal val externalMetaPrefetchInFlightIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     internal var externalMetaPrefetchJob: Job? = null
     internal var pendingExternalMetaPrefetchItemId: String? = null

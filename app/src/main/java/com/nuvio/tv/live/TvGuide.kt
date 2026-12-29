@@ -24,9 +24,10 @@ internal class TvGuide(private val context: Context) {
 
     // Called only from the IO dispatcher. No playback or network operations here.
     @Synchronized
-    fun read(names: List<String>): Map<String, Schedule> {
-        val file = ProviderFeed.guideFile(context) ?: return emptyMap()
-        if (!file.isFile) return emptyMap()
+    fun read(names: List<String>, active: () -> Boolean = { true }) {
+        if (!active()) return
+        val file = ProviderFeed.guideFile(context) ?: return
+        if (!file.isFile) return
         if (revision != file.lastModified()) {
             cache.evictAll()
             revision = file.lastModified()
@@ -34,6 +35,7 @@ internal class TvGuide(private val context: Context) {
         val missing = names.filter { cache.get(it) == null }
         if (missing.isNotEmpty()) ZipFile(file).use { zip ->
             for (name in missing) {
+                if (!active()) break
                 val hash = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
                 val key = java.math.BigInteger(1, hash).toString(16).padStart(64, '0')
                 fun bytes(ext: String): ByteArray? {
@@ -58,6 +60,5 @@ internal class TvGuide(private val context: Context) {
                 cache.put(name, Schedule(logo, shows))
             }
         }
-        return names.mapNotNull { name -> cache.get(name)?.let { name to it } }.toMap()
     }
 }

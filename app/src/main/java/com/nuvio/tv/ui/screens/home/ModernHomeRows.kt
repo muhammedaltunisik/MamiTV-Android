@@ -149,6 +149,7 @@ import com.nuvio.tv.ui.util.StableRef
 import com.nuvio.tv.ui.util.asStable
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.debounce
 
@@ -708,7 +709,7 @@ internal fun ModernRowSection(
         val imageLoader = context.imageLoader
 
         val rowItemCount = row.items.list.size
-        LaunchedEffect(
+        HomePrefetchEffect(
             row.key,
             isActiveRow,
             isVerticalRowsScrollingState,
@@ -722,8 +723,6 @@ internal fun ModernRowSection(
             useEpisodeThumbnails,
             blurUnwatchedEpisodes
         ) {
-            if (!isActiveRow() || isVerticalRowsScrollingState.value) return@LaunchedEffect
-            delay(150) // Wait before spamming image requests to survive rapid vertical D-pad scrolls!
             val cwWidthPx = with(density) {
                 continueWatchingArtworkWidth(
                     continueWatchingCardStyle, continueWatchingCardWidth, continueWatchingCardHeight
@@ -776,7 +775,7 @@ internal fun ModernRowSection(
                     }
                 }
             }
-            fun enqueueIfNeeded(item: ModernCarouselItem, widthPx: Int, heightPx: Int) {
+            suspend fun enqueueIfNeeded(item: ModernCarouselItem, widthPx: Int, heightPx: Int) {
                 if (widthPx <= 0 || heightPx <= 0) return
                 val (url, cacheKey) = imageUrlAndKey(item) ?: return
                 if (imageLoader.memoryCache?.get(cacheKey) != null) return
@@ -786,7 +785,7 @@ internal fun ModernRowSection(
                         payload.item, blurUnwatchedEpisodes, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
                             continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
                     )
-                imageLoader.enqueue(
+                imageLoader.execute(
                     ImageRequest.Builder(context)
                         .data(url)
                         .memoryCacheKey(cacheKey)
@@ -802,11 +801,13 @@ internal fun ModernRowSection(
             // Prefetch just beyond the currently visible cards (avoids duplicating decodes
             // for index 0..lastVisible that are already loading on screen).
             snapshotFlow {
-                rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                if (!isActiveRow() || isVerticalRowsScrollingState.value) -1
+                else rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             }
                 .distinctUntilChanged()
-                .collect { lastVisibleIndex ->
-                    if (lastVisibleIndex < 0) return@collect
+                .collectLatest { lastVisibleIndex ->
+                    if (lastVisibleIndex < 0) return@collectLatest
+                    delay(150)
                     val currentItems = currentRowState.value.items.list
                     withContext(Dispatchers.IO) {
                         for (i in (lastVisibleIndex + 1)..(lastVisibleIndex + POSTER_PREFETCH_DISTANCE)) {

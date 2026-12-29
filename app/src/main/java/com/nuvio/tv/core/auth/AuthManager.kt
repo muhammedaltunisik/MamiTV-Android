@@ -419,6 +419,7 @@ class AuthManager @Inject constructor(
         legacyRedirectBaseUrl: String,
         traceId: Long? = null
     ): Result<DeviceLoginStartResult> {
+        if (!serverConfiguration.hasBackend) return Result.failure(IllegalStateException("Account server unavailable"))
         val startedAtMs = SystemClock.elapsedRealtime()
         val trace = qrTrace(traceId)
         return try {
@@ -475,6 +476,7 @@ class AuthManager @Inject constructor(
         redirectBaseUrl: String,
         traceId: Long? = null
     ): Result<TvLoginStartResult> {
+        if (!serverConfiguration.hasBackend) return Result.failure(IllegalStateException("Account server unavailable"))
         val startedAtMs = SystemClock.elapsedRealtime()
         val trace = qrTrace(traceId)
         Log.d(TAG, "$trace startTvLoginSession begin nonce=${deviceNonce.rawForLog()} deviceNamePresent=${!deviceName.isNullOrBlank()} redirect=${redirectBaseUrl.urlForLog()}")

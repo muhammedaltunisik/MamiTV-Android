@@ -10,3 +10,27 @@ import android.content.Intent
  */
 internal fun isFreshLaunchIntent(hasSavedInstanceState: Boolean, intentFlags: Int): Boolean =
     !hasSavedInstanceState && intentFlags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+
+internal enum class LaunchTarget { STARTUP, MOVIES, LINK, CONTENT, RESTORE }
+
+internal fun launchTarget(
+    fresh: Boolean,
+    section: Boolean,
+    url: String?,
+    contentId: String?,
+    contentType: String?
+): LaunchTarget = when {
+    !fresh -> LaunchTarget.RESTORE
+    !url.isNullOrBlank() -> LaunchTarget.LINK
+    !contentId.isNullOrBlank() && !contentType.isNullOrBlank() -> LaunchTarget.CONTENT
+    section -> LaunchTarget.MOVIES
+    else -> LaunchTarget.STARTUP
+}
+
+internal fun Intent.launchTarget(restoring: Boolean = false) = launchTarget(
+    isFreshLaunchIntent(restoring, flags),
+    getBooleanExtra(com.nuvio.tv.launcher.Section.EXTRA_SECTION, false),
+    dataString,
+    getStringExtra("contentId"),
+    getStringExtra("contentType")
+)

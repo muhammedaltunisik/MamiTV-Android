@@ -19,8 +19,9 @@ import coil3.network.okhttp.asNetworkClient
 import com.nuvio.tv.core.image.CollectionCoverNetworkClient
 import com.nuvio.tv.core.image.CustomPosterFallbackInterceptor
 import com.nuvio.tv.core.image.HardwareBitmapSettingInterceptor
-import coil3.disk.DiskCache
+import com.nuvio.tv.core.image.AdaptiveArtworkCache
 import coil3.memory.MemoryCache
+import com.nuvio.tv.core.image.TvImageBudget
 import coil3.gif.GifDecoder
 import coil3.gif.AnimatedImageDecoder
 import coil3.svg.SvgDecoder
@@ -29,7 +30,6 @@ import coil3.request.allowHardware
 import coil3.request.allowRgb565
 import coil3.bitmapFactoryMaxParallelism
 
-import okio.Path.Companion.toOkioPath
 import com.nuvio.tv.core.diagnostics.SentryInitializer
 import com.nuvio.tv.core.image.StaleWhileRevalidateCacheStrategy
 import com.nuvio.tv.core.runtime.PluginRuntimeHooks
@@ -72,6 +72,39 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var homeCatalogPrefetcher: Lazy<HomeCatalogPrefetcher>
 
     private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val artworkDisk by lazy { AdaptiveArtworkCache(cacheDir) }
+
+    internal suspend fun maintainArtwork() = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        try {
+            for (attempt in 0..3) {
+                if (attempt > 0) kotlinx.coroutines.delay(1000L)
+                if (artworkDisk.maintain()) break
+            }
+        } catch (error: java.io.IOException) {
+            android.util.Log.w("ArtworkCache", "Maintenance deferred", error)
+        }
+    }
+    @Volatile private var artworkCache: MemoryCache? = null
+    private var eagerHomeJob: kotlinx.coroutines.Job? = null
+    private var trimJob: kotlinx.coroutines.Job? = null
+    private var visibleActivities = 0
+
+    private fun trimArtwork(limitMiB: Long) {
+        val cache = artworkCache ?: return
+        val limit = limitMiB * TvImageBudget.MIB
+        if (cache.size > limit) cache.trimToSize(limit)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when (level) {
+            // UI_HIDDEN is a visibility event, not a low-memory signal.
+            10 -> trimArtwork(12)
+            15 -> trimArtwork(4)
+            in 40..59 -> trimArtwork(6)
+            in 60..Int.MAX_VALUE -> trimArtwork(0)
+        }
+    }
     private val deferredServicesStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun startDeferredServices() {
@@ -121,18 +154,44 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         TvMotion.load(this)
         MemoryBudget.init(this)
         super.onCreate()
-        registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
+        if (BuildConfig.USENET_ENGINE) {
+            registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
+        }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
-                if (activity is MainActivity) {
-                    appStartupScope.launch { homeCatalogPrefetcher.get().startIfNeeded() }
+                if (activity is MainActivity && activity.intent?.launchTarget(savedInstanceState != null) != LaunchTarget.STARTUP) {
                     appStartupScope.launch { serverUserStateProjection.get().start() }
                 }
             }
-            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStarted(activity: Activity) {
+                if (activity is MainActivity && eagerHomeJob?.isActive != true) {
+                    eagerHomeJob = appStartupScope.launch { homeCatalogPrefetcher.get().startIfNeeded() }
+                }
+                visibleActivities++
+                trimJob?.cancel()
+                if (activity is com.nuvio.tv.live.LiveTvActivity) {
+                    trimJob = appStartupScope.launch {
+                        kotlinx.coroutines.delay(1500)
+                        trimArtwork(if (com.nuvio.tv.core.plugin.TvBudget.compact) 8 else 16)
+                    }
+                }
+            }
             override fun onActivityResumed(activity: Activity) = Unit
             override fun onActivityPaused(activity: Activity) = Unit
-            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) {
+                if (activity is MainActivity) {
+                    eagerHomeJob?.cancel()
+                    eagerHomeJob = null
+                }
+                visibleActivities--
+                if (visibleActivities == 0) {
+                    trimJob?.cancel()
+                    trimJob = appStartupScope.launch {
+                        kotlinx.coroutines.delay(5000)
+                        trimArtwork(if (com.nuvio.tv.core.plugin.TvBudget.compact) 6 else 12)
+                    }
+                }
+            }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
@@ -142,7 +201,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         // SharedPreferences reads are fast (cached in memory after first access).
         val tag = getSharedPreferences("app_locale", Context.MODE_PRIVATE)
             .getString("locale_tag", null)
-        LocaleCache.localeTag = tag ?: "tr"
+        LocaleCache.localeTag = tag?.takeIf { it.isEmpty() || it == "tr" || it == "en" } ?: "tr"
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -221,21 +280,17 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                 val budgetHeapBytes = MemoryBudget.heapMb * 1024L * 1024L
                 val builder = MemoryCache.Builder()
                 if (com.nuvio.tv.core.plugin.TvBudget.compact) {
-                    val limitMb = if (com.nuvio.tv.core.plugin.TvBudget.low) 12 else 24
-                    builder.maxSizeBytes(minOf(limitMb * 1048576L, budgetHeapBytes / 8))
+                    builder.maxSizeBytes(TvImageBudget.compactMemoryBytes(
+                        com.nuvio.tv.core.plugin.TvBudget.low, memoryInfo.availMem, budgetHeapBytes
+                    ))
                 } else if (budgetHeapBytes < Runtime.getRuntime().maxMemory()) {
                     builder.maxSizeBytes((budgetHeapBytes * cachePercent).toLong())
                 } else {
                     builder.maxSizePercent(context, cachePercent)
                 }
-                builder.build()
+                builder.build().also { artworkCache = it }
             }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.resolve("image_cache").toOkioPath())
-                    .maxSizeBytes(200L * 1024 * 1024)
-                    .build()
-            }
+            .diskCache { artworkDisk }
             .crossfade(false)
             .precision(coil3.size.Precision.INEXACT)
             .allowHardware(false)

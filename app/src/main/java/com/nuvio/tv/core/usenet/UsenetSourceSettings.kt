@@ -39,6 +39,7 @@ class UsenetSourceSettings @Inject constructor(
 
     @Synchronized
     fun read(profileId: Int = profiles.get().activeProfileId.value): UsenetSourceConfiguration {
+        if (!com.nuvio.tv.BuildConfig.USENET_ENGINE) return UsenetSourceConfiguration()
         decrypted[profileId]?.let { return it }
         val encrypted = preferences.getString("profile_$profileId", null) ?: return UsenetSourceConfiguration()
         // Do not silently overwrite credentials if the device keystore becomes unavailable.
@@ -56,6 +57,7 @@ class UsenetSourceSettings @Inject constructor(
 
     @Synchronized
     fun update(value: UsenetSourceConfiguration, profileId: Int = profiles.get().activeProfileId.value) {
+        if (!com.nuvio.tv.BuildConfig.USENET_ENGINE) return
         value.validate()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())

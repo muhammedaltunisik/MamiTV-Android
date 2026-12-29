@@ -88,6 +88,7 @@ fun PartyScreen(
     viewModel: PartyViewModel = hiltViewModel(),
 ) {
     val repository = viewModel.party
+    LaunchedEffect(repository) { repository.refreshAvailability() }
     val state by repository.state.collectAsStateWithLifecycle()
     val party = state.party
     var joined by remember { mutableStateOf<ActiveParty?>(null) }

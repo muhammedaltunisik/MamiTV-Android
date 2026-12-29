@@ -55,6 +55,7 @@ internal object AsrModel {
 
     /** Registers the Settings actions and publishes the current state. Call once at app start. */
     fun initialize(context: Context) {
+        if (!com.nuvio.tv.BuildConfig.SPEECH_RECOGNITION) return
         appContext = context.applicationContext
         SubtitleSyncStatus.modelActions = object : SpeechModelActions {
             override fun download() {
@@ -85,8 +86,9 @@ internal object AsrModel {
     }
 
     fun isReady(context: Context): Boolean =
-        AsrModelFiles.isComplete(ortDirectory(context), AsrModelFiles.optimized) ||
-            AsrModelFiles.isComplete(onnxDirectory(context), AsrModelFiles.legacy)
+        com.nuvio.tv.BuildConfig.SPEECH_RECOGNITION &&
+            (AsrModelFiles.isComplete(ortDirectory(context), AsrModelFiles.optimized) ||
+                AsrModelFiles.isComplete(onnxDirectory(context), AsrModelFiles.legacy))
 
     fun isUnmetered(context: Context): Boolean {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -112,6 +114,7 @@ internal object AsrModel {
      */
     @Synchronized
     fun download(context: Context): Boolean {
+        if (!com.nuvio.tv.BuildConfig.SPEECH_RECOGNITION) return false
         if (isReady(context)) {
             publish(context)
             return true

@@ -13,13 +13,10 @@ import com.nuvio.tv.domain.model.skipStep
 import com.nuvio.tv.domain.model.supportsExtra
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.CatalogRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
@@ -56,21 +53,20 @@ class HomeCatalogPrefetcher @Inject constructor(
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val catalogRepository: CatalogRepository
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
 
-    fun startIfNeeded() {
+    suspend fun startIfNeeded() {
         if (!started.compareAndSet(false, true)) return
-        scope.launch {
+        try {
             runCatching {
                 profileManager.activeProfileReady.first { it }
                 val activeProfileAtStart = profileManager.activeProfileId.value
                 val addonsLoaded = withTimeoutOrNull(PREFETCH_ADDONS_TIMEOUT_MS) {
                     addonRepository.installedAddonsLoaded.first { it }
-                } ?: return@launch
-                if (!addonsLoaded) return@launch
+                } ?: return
+                if (!addonsLoaded) return
                 val addons = addonRepository.getInstalledAddons().first().enabledAddons()
-                if (addons.isEmpty()) return@launch
+                if (addons.isEmpty()) return
 
                 val (layout, disabledKeys, heroKeys) = coroutineScope {
                     val layoutDeferred = async { layoutPreferenceDataStore.selectedLayout.first() }
@@ -78,11 +74,11 @@ class HomeCatalogPrefetcher @Inject constructor(
                     val heroDeferred = async { layoutPreferenceDataStore.heroCatalogSelections.first().toSet() }
                     Triple(layoutDeferred.await(), disabledDeferred.await(), heroDeferred.await())
                 }
-                if (profileManager.activeProfileId.value != activeProfileAtStart) return@launch
+                if (profileManager.activeProfileId.value != activeProfileAtStart) return
 
                 // Custom order is resolved in the ViewModel. Never prefetch the wrong rows.
                 if (!layoutPreferenceDataStore.followAddonsOrder.first() &&
-                    layoutPreferenceDataStore.homeCatalogOrderKeys.first().isNotEmpty()) return@launch
+                    layoutPreferenceDataStore.homeCatalogOrderKeys.first().isNotEmpty()) return
                 val eagerCatalogs = selectEagerHomeCatalogs(
                     addons = addons,
                     disabledHomeCatalogKeys = disabledKeys,
@@ -90,10 +86,11 @@ class HomeCatalogPrefetcher @Inject constructor(
                     homeLayout = layout
                 )
                 eagerCatalogs.forEach { (addon, catalog) ->
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     if (ServerCatalog.isServerAddon(addon.baseUrl)) return@forEach
                     // The prefetch cache only serves requests without extras.
                     if (catalog.requiredExtraDefaults().isNotEmpty()) return@forEach
-                    if (profileManager.activeProfileId.value != activeProfileAtStart) return@launch
+                    if (profileManager.activeProfileId.value != activeProfileAtStart) return
                     catalogRepository.prefetchCatalog(
                         addonBaseUrl = addon.baseUrl,
                         addonId = addon.id,
@@ -108,8 +105,12 @@ class HomeCatalogPrefetcher @Inject constructor(
                 }
                 Log.d(HomeViewModel.TAG, "Prefetched ${eagerCatalogs.size} eager home catalogs")
             }.onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 Log.w(HomeViewModel.TAG, "Home catalog prefetcher failed", error)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            started.set(false)
+            throw cancelled
         }
     }
 }

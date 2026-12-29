@@ -79,7 +79,8 @@ class PartyRepository @Inject constructor(
     private val _sharedStream = MutableStateFlow<PartyStream?>(null)
     val sharedStream: StateFlow<PartyStream?> = _sharedStream.asStateFlow()
 
-    private val _available = MutableStateFlow(serverConfiguration.capabilities.watchParty)
+    private val partyConfigured = serverConfiguration.capabilities.watchParty && serverConfiguration.hasBackend
+    private val _available = MutableStateFlow(partyConfigured)
     val available: StateFlow<Boolean> = _available.asStateFlow()
 
     val canUse: StateFlow<Boolean> = combine(_available, authManager.authState) { available, auth ->
@@ -124,13 +125,16 @@ class PartyRepository @Inject constructor(
 
     fun nowMs(): Long = clock.nowMs()
 
+    private val checkingAvailability = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun refreshAvailability() {
+        if (!partyConfigured || authManager.authState.value !is AuthState.FullAccount) return
+        if (!checkingAvailability.compareAndSet(false, true)) return
         scope.launch {
-            if (!serverConfiguration.capabilities.watchParty) return@launch
             val enabled = runRemote { api.enabled() } ?: return@launch
             _available.value = enabled
             if (!enabled) finish(PartyEvent.Ended)
-        }
+        }.invokeOnCompletion { checkingAvailability.set(false) }
     }
 
     suspend fun create(media: PartyMedia): PartyError? =

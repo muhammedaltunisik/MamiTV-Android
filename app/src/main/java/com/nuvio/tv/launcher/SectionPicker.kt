@@ -1,5 +1,9 @@
 package com.nuvio.tv.launcher
 
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
+
 import com.nuvio.tv.ui.screens.settings.iconResource
 import android.app.Activity
 import android.app.Dialog
@@ -14,6 +18,8 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.nuvio.tv.MainActivity
+import com.nuvio.tv.LaunchTarget
+import com.nuvio.tv.launchTarget
 import com.nuvio.tv.R
 import com.nuvio.tv.live.LiveTvActivity
 
@@ -100,13 +106,40 @@ open class SectionPicker : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        renderPicker()
-        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
-            when (getSharedPreferences("live_tv", MODE_PRIVATE).getInt("startup", 0)) {
-                1 -> Section.LIVE.open(this)
-                2 -> Section.MOVIES.open(this)
+        lifecycleScope.launch {
+            lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                (application as? com.nuvio.tv.NuvioApplication)?.maintainArtwork()
             }
         }
+        renderPicker()
+        applyStartup(intent ?: Intent(), savedInstanceState != null)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyStartup(intent, false)
+    }
+
+    private fun applyStartup(request: Intent, restoring: Boolean) {
+        when (request.launchTarget(restoring)) {
+            LaunchTarget.RESTORE -> return
+            LaunchTarget.LINK, LaunchTarget.CONTENT -> {
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    action = Intent.ACTION_VIEW
+                    data = request.data
+                    putExtras(request)
+                })
+                return
+            }
+            else -> Unit
+        }
+        val section = when (getSharedPreferences("live_tv", MODE_PRIVATE).getInt("startup", 0)) {
+            1 -> Section.LIVE
+            2 -> Section.MOVIES
+            else -> return
+        }
+        section.open(this)
     }
 
     private fun renderPicker() {
