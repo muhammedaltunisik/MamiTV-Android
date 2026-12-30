@@ -1,0 +1,51 @@
+name: MamiTV Vestel release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # v1.0.5 is the locally signed migration APK.
+    if: github.repository == 'muhammedaltunisik/MamiTV-Android' && github.ref_name != 'v1.0.5'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and test Vestel APK
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+        run: |
+          ./gradlew -PmamiVestel=true :app:testFullReleaseUnitTest \
+            --tests 'com.nuvio.tv.updater.*' --tests '*QuickStateTest' :app:assembleFullRelease
+      - name: Verify version and sign with the original TV key
+        env:
+          TV_KEY: ${{ secrets.MAMITV_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          : "${TV_KEY:?Configure MAMITV_KEYSTORE_BASE64}"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          apk=app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk
+          info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+          [[ "$info" == "package: name='com.nuvio.tv' "* ]]
+          [[ "$info" == *"versionName='${GITHUB_REF_NAME#v}' "* ]]
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$TV_KEY" | base64 -d > "$key"
+          out="MamiTV-${GITHUB_REF_NAME}-armeabi-v7a.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$out" "$apk"
+          "$tools/apksigner" verify --print-certs "$out" | grep -Fx 'Signer #1 certificate SHA-256 digest: ea71b432a1818ab6559e0222c66205a22a6e139f808e2786e166e7c7fc2748f3'
+      - name: Publish verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "MamiTV-${GITHUB_REF_NAME}-armeabi-v7a.apk" \
+            --verify-tag --title "MamiTV $GITHUB_REF_NAME" --generate-notes --latest
