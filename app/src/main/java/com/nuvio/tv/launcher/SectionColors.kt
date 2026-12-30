@@ -17,6 +17,7 @@ internal data class SectionColors(
         prefs.edit().putInt("bg", background).putInt("panel", panel).putInt("card", card)
             .putInt("accent", accent).putInt("focus", focus).putInt("ring", ring)
             .putInt("muted", muted).putString("logo", context.resources.getResourceEntryName(logo)).apply()
+        com.nuvio.tv.quick.QuickBridge.themeChanged(context)
     }
 
     companion object {
@@ -26,9 +27,9 @@ internal data class SectionColors(
             c.TextSecondary.toArgb(), logo
         )
         private val fallback by lazy { from(NuvioColorScheme(ThemeColors.White), R.drawable.app_logo_wordmark) }
-        fun read(context: Context): SectionColors {
+        fun read(context: Context, defaults: SectionColors? = null): SectionColors {
             val p = context.getSharedPreferences("section_theme", Context.MODE_PRIVATE)
-            val d = fallback
+            val d = defaults ?: fallback
             val logo = p.getString("logo", null)?.let {
                 context.resources.getIdentifier(it, "drawable", context.packageName)
             }?.takeIf { it != 0 } ?: d.logo

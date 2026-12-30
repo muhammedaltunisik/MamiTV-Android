@@ -6,6 +6,14 @@
     <!-- https://stackoverflow.com/questions/64319117/speechrecognizer-not-available-when-targeting-android-11 -->
     <queries>
         <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent>
+        <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
@@ -82,6 +90,23 @@
             android:name=".core.player.ExternalPlaybackKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".quick.QuickSwitchService"
+            android:label="MamiTV QuickSwitch"
+            android:process=":quick_switch"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/quick_switch_service" />
+        </service>
+        <service android:name=".quick.QuickSettingsLink"
+            android:process=":quick_switch" android:exported="false" />
+        <activity android:name=".quick.QuickSwitchSettings" android:exported="false"
+            android:theme="@style/Theme.MyApplication" />
 
         <activity
             android:name=".live.LiveTvActivity"

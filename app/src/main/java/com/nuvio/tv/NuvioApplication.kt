@@ -59,19 +59,20 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 
 @HiltAndroidApp
+@dagger.hilt.android.migration.CustomInject
 class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
     @Inject lateinit var androidTvChannelSyncService: Lazy<AndroidTvChannelSyncService>
-    @Inject lateinit var sentrySettingsDataStore: SentrySettingsDataStore
-    @Inject lateinit var imagePerformancePreferences: ImagePerformancePreferences
-    @Inject lateinit var simklAnimeIdPreferenceHolder: SimklAnimeIdPreferenceHolder
+    @Inject lateinit var sentrySettingsDataStore: Lazy<SentrySettingsDataStore>
+    @Inject lateinit var imagePerformancePreferences: Lazy<ImagePerformancePreferences>
+    @Inject lateinit var simklAnimeIdPreferenceHolder: Lazy<SimklAnimeIdPreferenceHolder>
     @Inject lateinit var serverUserStateProjection: Lazy<ServerUserStateProjection>
     @Inject lateinit var libraryStatusAutomation: Lazy<LibraryStatusAutomation>
     @Inject lateinit var plexArtworkSigner: Lazy<PlexArtworkSigner>
     @Inject lateinit var siloArtworkRefresher: Lazy<SiloArtworkRefresher>
     @Inject lateinit var homeCatalogPrefetcher: Lazy<HomeCatalogPrefetcher>
 
-    private val appStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appStartupScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private val artworkDisk by lazy { AdaptiveArtworkCache(cacheDir) }
 
     internal suspend fun maintainArtwork() = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -149,11 +150,20 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate() {
-        // Before super.onCreate(): Hilt creates injected services there, and the budget is read once.
+        // Only the primary process needs the Hilt graph.
+        val process = if (android.os.Build.VERSION.SDK_INT >= 28) Application.getProcessName()
+            else runCatching { java.io.File("/proc/self/cmdline").readText().substringBefore('\u0000') }.getOrNull()
+        if (process == "$packageName:quick_switch") {
+            super.onCreate()
+            return
+        }
+        // Configure the TV budgets before injecting the primary process.
         com.nuvio.tv.core.plugin.TvBudget.configure(this)
         TvMotion.load(this)
         MemoryBudget.init(this)
         super.onCreate()
+        dagger.hilt.android.migration.CustomInjection.inject(this)
+        simklAnimeIdPreferenceHolder.get()
         if (BuildConfig.USENET_ENGINE) {
             registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
         }
@@ -176,7 +186,9 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                     }
                 }
             }
-            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                com.nuvio.tv.quick.QuickBridge.sync(activity)
+            }
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) {
                 if (activity is MainActivity) {
@@ -195,7 +207,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
-        SentryInitializer.start(this, sentrySettingsDataStore)
+        SentryInitializer.start(this, sentrySettingsDataStore.get())
         PluginRuntimeHooks.onApplicationCreate(this)
         // Load locale synchronously so it's available before Activity.attachBaseContext.
         // SharedPreferences reads are fast (cached in memory after first access).
@@ -239,7 +251,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
         return ImageLoader.Builder(this)
             .components {
-                add(HardwareBitmapSettingInterceptor { imagePerformancePreferences.hardwareBitmapsEnabled })
+                add(HardwareBitmapSettingInterceptor { imagePerformancePreferences.get().hardwareBitmapsEnabled })
                 add(CustomPosterFallbackInterceptor())
                 if (Build.VERSION.SDK_INT >= 28) {
                     add(AnimatedImageDecoder.Factory())
@@ -294,7 +306,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .crossfade(false)
             .precision(coil3.size.Precision.INEXACT)
             .allowHardware(false)
-            .allowRgb565(imagePerformancePreferences.rgb565Enabled)
+            .allowRgb565(imagePerformancePreferences.get().rgb565Enabled)
             .bitmapFactoryMaxParallelism(com.nuvio.tv.core.plugin.TvBudget.bitmapWorkers)
             .build()
     }

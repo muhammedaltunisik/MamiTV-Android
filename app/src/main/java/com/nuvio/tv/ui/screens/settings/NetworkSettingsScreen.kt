@@ -470,6 +470,17 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "quick_switch") {
+            SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Uygulamalar arası geçiş") {
+                SettingsActionRow(
+                    title = "QuickSwitch",
+                    subtitle = "(Mavi tuşla yan menüyü aç. Uzun basarak önceki uygulamaya dön.)",
+                    value = "Yönet",
+                    onClick = { com.nuvio.tv.quick.QuickBridge.settings(context) }
+                )
+            }
+        }
+
         item(key = "source_scan_settings") {
             SettingsGroupCard(modifier = Modifier.fillMaxWidth(), title = "Film ve dizi kaynak taraması") {
                 val low = com.nuvio.tv.core.plugin.TvBudget.low

@@ -62,6 +62,9 @@ logs
 AGENTS.md
 /PR.md
 docs/
+!/docs/
+/docs/*
+!/docs/QuickSwitch-Vestel.md
 status-page/
 
 # Local IPTV data and credentials

@@ -44,9 +44,15 @@ private fun Context.logo() = LinearLayout(this).apply {
     }, LinearLayout.LayoutParams(0, context.dp(38), 1f))
 }
 
-enum class Section(val title: String, val screen: Class<out Activity>) {
-    LIVE("Canlı TV", LiveTvActivity::class.java),
-    MOVIES("Film & Dizi", MainActivity::class.java);
+enum class Section(val title: String) {
+    LIVE("Canlı TV"),
+    MOVIES("Film & Dizi");
+
+    val screen: Class<out Activity>
+        get() = when (this) {
+            LIVE -> LiveTvActivity::class.java
+            MOVIES -> MainActivity::class.java
+        }
 
     fun open(from: Activity) {
         from.startActivity(Intent(from, screen).putExtra(EXTRA_SECTION, true))
@@ -134,11 +140,13 @@ open class SectionPicker : ComponentActivity() {
             }
             else -> Unit
         }
-        val section = when (getSharedPreferences("live_tv", MODE_PRIVATE).getInt("startup", 0)) {
-            1 -> Section.LIVE
-            2 -> Section.MOVIES
-            else -> return
-        }
+        val requested = request.getStringExtra(com.nuvio.tv.quick.QuickBridge.TARGET)
+        val section = Section.entries.firstOrNull { it.name == requested }
+            ?: when (getSharedPreferences("live_tv", MODE_PRIVATE).getInt("startup", 0)) {
+                1 -> Section.LIVE
+                2 -> Section.MOVIES
+                else -> return
+            }
         section.open(this)
     }
 
@@ -193,6 +201,10 @@ open class SectionPicker : ComponentActivity() {
 
 fun Activity.showSectionMenu(active: Section) {
     if (isFinishing || isDestroyed || !hasWindowFocus()) return
+    com.nuvio.tv.quick.QuickBridge.show(this, active) { showLocalSections(active) }
+}
+
+private fun Activity.showLocalSections(active: Section) {
     val palette = SectionColors.read(this)
     val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar)
     val panel = LinearLayout(this).apply {
@@ -219,7 +231,7 @@ fun Activity.showSectionMenu(active: Section) {
                 if (!dialog.isShowing) return@setOnClickListener
                 dialog.dismiss()
                 if (section != active) {
-                    val host = this@showSectionMenu
+                    val host = this@showLocalSections
                     if (host is LiveTvActivity) host.releasePlayback()
                     // Let the dialog hand input focus back before loading the next section.
                     host.window.decorView.postOnAnimation {

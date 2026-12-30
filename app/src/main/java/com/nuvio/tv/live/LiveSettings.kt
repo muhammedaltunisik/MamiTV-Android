@@ -156,6 +156,9 @@ internal class LiveSettings(private val host: Activity, private val changed: (St
             option(key, title, values, default, values.map { "$it sn" })
         add("Kanalları sırala ve gizle", "Kanal numaralarını değiştir veya kanalları gizle.") { editChannels(LiveStore(host)) }
         add("Kumanda tuşları", "Yayın ekranındaki tuşlara farklı görevler ata.") { remote() }
+        add("QuickSwitch", "Mavi tuşla uygulama menüsünü aç. Uzun basarak son iki uygulama arasında geç.") {
+            com.nuvio.tv.quick.QuickBridge.settings(host)
+        }
         toggle("rightPreview", "Listede sağ: önizle, uzun sağ: kaynak değiştir", false)
         option("startup", "Açılış", listOf(0,1,2), 0, listOf("Bölüm seçimi","Canlı TV","Film ve Dizi"))
         toggle("epg", "Yayın rehberi")
@@ -234,7 +237,7 @@ internal class LiveSettings(private val host: Activity, private val changed: (St
         }
     }
 
-    private val keyLabels = listOf("Sağ","INFO","Kırmızı","Yeşil","Sarı","Mavi","Önceki kanal","Sol")
+    private val keyLabels = listOf("Sağ","INFO","Kırmızı","Yeşil","Sarı","Önceki kanal","Sol")
 
     fun help(start: Int = 0) {
         val topics = listOf("Yayın sırasında", "Kanal listesi açıkken", "Kumandamın kısayolları",
@@ -288,6 +291,7 @@ internal class LiveSettings(private val host: Activity, private val changed: (St
                 shortcuts.entries.forEachIndexed { i, (key, default) ->
                     add("${keyLabels[i]}   ·   ${actions[value("key$key", default)]}")
                 }
+                add("Mavi   ·   QuickSwitch açıkken kısa basış geçiş menüsünü açar, uzun basış önceki uygulamaya döner.")
                 add("Bunlar yayın ekranındaki atamaların. Listede sağ ve sol tuşlarının işlevi değişir.")
                 add("Favoriye ekle / çıkar   ·   Listede işaretli kanalı, yayın ekranında izlediğin kanalı etkiler.")
                 add("Canlı TV ayarları → Kumanda tuşları ile değiştirebilirsin. Kapalı seçersen tuş işlem yapmaz.")
@@ -395,7 +399,7 @@ internal class LiveSettings(private val host: Activity, private val changed: (St
             "Menü","Favoriye ekle / çıkar","Yardım")
         val shortcuts = linkedMapOf(KeyEvent.KEYCODE_DPAD_RIGHT to 0, KeyEvent.KEYCODE_INFO to 1,
             KeyEvent.KEYCODE_PROG_RED to 2, KeyEvent.KEYCODE_PROG_GREEN to 10,
-            KeyEvent.KEYCODE_PROG_YELLOW to 11, KeyEvent.KEYCODE_PROG_BLUE to 5,
+            KeyEvent.KEYCODE_PROG_YELLOW to 11,
             KeyEvent.KEYCODE_LAST_CHANNEL to 6, KeyEvent.KEYCODE_DPAD_LEFT to 7)
     }
 }

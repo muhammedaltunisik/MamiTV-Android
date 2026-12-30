@@ -1,0 +1,3 @@
+<resources>
+    <string name="quick_switch_description">Mavi tuşla uygulama menüsünü açar. Uzun basınca son iki uygulama arasında geçiş yapar. Tuş olaylarını filtreler ve geçiş için ön plandaki uygulama adını kullanır. Ekran içeriğini okumaz, tuşları kaydetmez.</string>
+</resources>
