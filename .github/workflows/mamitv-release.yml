@@ -4,18 +4,18 @@ on:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     # v1.0.5 is the locally signed migration APK.
     if: github.repository == 'muhammedaltunisik/MamiTV-Android' && github.ref_name != 'v1.0.5'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -23,8 +23,25 @@ jobs:
         env:
           CI_USE_DEBUG_SIGNING: 'true'
         run: |
-          ./gradlew -PmamiVestel=true :app:testFullReleaseUnitTest \
+          ./gradlew --max-workers=2 :app:testFullReleaseUnitTest \
             --tests 'com.nuvio.tv.updater.*' --tests '*QuickStateTest' :app:assembleFullRelease
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vestel-build
+          path: |
+            app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk
+            app/build/outputs/apk/full/release/app-full-x86-release.apk
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: vestel-build
       - name: Verify version and sign with the original TV key
         env:
           TV_KEY: ${{ secrets.MAMITV_KEYSTORE_BASE64 }}
@@ -32,20 +49,26 @@ jobs:
           set -euo pipefail
           : "${TV_KEY:?Configure MAMITV_KEYSTORE_BASE64}"
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          apk=app/build/outputs/apk/full/release/app-full-armeabi-v7a-release.apk
-          info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
-          [[ "$info" == "package: name='com.nuvio.tv' "* ]]
-          [[ "$info" == *"versionName='${GITHUB_REF_NAME#v}' "* ]]
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s' "$TV_KEY" | base64 -d > "$key"
-          out="MamiTV-${GITHUB_REF_NAME}-armeabi-v7a.apk"
-          "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
-            --ks-pass pass:android --key-pass pass:android --out "$out" "$apk"
-          "$tools/apksigner" verify --print-certs "$out" | grep -Fx 'Signer #1 certificate SHA-256 digest: ea71b432a1818ab6559e0222c66205a22a6e139f808e2786e166e7c7fc2748f3'
+          for abi in armeabi-v7a x86; do
+            apk=app-full-${abi}-release.apk
+            info=$("$tools/aapt" dump badging "$apk" | sed -n '1p')
+            [[ "$info" == "package: name='com.nuvio.tv' "* ]]
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              [[ "$info" == *"versionName='${GITHUB_REF_NAME#v}' "* ]]
+            fi
+            out="MamiTV-${GITHUB_REF_NAME}-${abi}.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+              --ks-pass pass:android --key-pass pass:android --out "$out" "$apk"
+            "$tools/apksigner" verify --print-certs "$out" | grep -Fx 'Signer #1 certificate SHA-256 digest: ea71b432a1818ab6559e0222c66205a22a6e139f808e2786e166e7c7fc2748f3'
+          done
       - name: Publish verified APK
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "MamiTV-${GITHUB_REF_NAME}-armeabi-v7a.apk" \
+          gh release create "$GITHUB_REF_NAME" MamiTV-*.apk \
             --verify-tag --title "MamiTV $GITHUB_REF_NAME" --generate-notes --latest
